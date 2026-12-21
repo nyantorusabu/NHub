@@ -58,7 +58,9 @@ jobs:
       - name: Test the release assembler
         run: node --test tools/assemble-ne-pages.test.mjs
       - name: Assemble Hub root and nested game
-        run: node tools/assemble-ne-pages.mjs web ne-laser-src/web-dist "$RUNNER_TEMP/ne-pages" "$GITHUB_SHA"
+        env:
+          LASER_COMMIT: ${{ steps.laser.outputs.commit }}
+        run: node tools/assemble-ne-pages.mjs web ne-laser-src/web-dist "$RUNNER_TEMP/ne-pages" "$GITHUB_SHA" "$LASER_COMMIT"
       - name: Smoke-test routes with a static server
         run: node tools/ne-pages-smoke.mjs "$RUNNER_TEMP/ne-pages"
       - name: Upload Pages deployment artifact

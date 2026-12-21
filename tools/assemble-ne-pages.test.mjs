@@ -39,3 +39,10 @@ test('Hub cannot preoccupy the nested game path',async t=>{
  await writeFile(join(f.hub,'play','index.html'),'wrong');
  await assert.rejects(run(process.execPath,[assembler,f.hub,f.game,f.out,sha]),/overlaps game output/);
 });
+
+test('combined artifact records verified immutable game source separately',async t=>{
+ const f=await fixture(t), gameCommit='b'.repeat(40);
+ await assert.rejects(run(process.execPath,[assembler,f.hub,f.game,f.out,sha,'main']),/Usage/);
+ await run(process.execPath,[assembler,f.hub,f.game,f.out,sha,gameCommit]);
+ assert.equal(JSON.parse(await readFile(join(f.out,'ne-build.json'),'utf8')).gameCommit,gameCommit);
+});

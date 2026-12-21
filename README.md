@@ -12,3 +12,5 @@ GitHub Actionsが同一コミットから静的サイトを構築。/ に Ne:Hub
 Hubのフロントソースを `web/` に置き、このテンプレートのビルドヘルパーとworkflowを使う。NLaserのソースはコピーせず、`nelaser-source.json` に上流の確認済み不変commitを記録。現行サンプルSHAは配備許可ではない。旧オリジンの保存データ・CNAME・認証が維持されることを検証した上で、deploy varsを有効化する。新しいゲーム版が出るたびにHub側の固定SHAをレビュー済み自動PRで上げる案は別工程。
 
 現時点の `main` は公開候補のビルドと検証のみです。旧013.nyaitter.jpの稼働版と保存データを変更しません。
+
+`/ne-build.json` はNHubの `commit` と、実ビルドに使ったNLaserの `gameCommit` を別に識別します。新URL配信時は二つとも照合します。
