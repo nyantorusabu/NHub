@@ -1,0 +1,105 @@
+name: Build Ne Game Pages
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'migration/game-pages-*']
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Publish a verified release to the game.nyaitter.jp Pages target
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ne-game-pages-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Resolve the reviewed Ne:Laser commit
+        id: laser
+        run: |
+          repo=$(jq -er .repository nelaser-source.json)
+          test "$repo" = nyantorusabu/NLaser
+          sha=$(jq -er '.commit | select(test("^[a-f0-9]{40}$"))' nelaser-source.json)
+          printf 'commit=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+      - name: Checkout Ne:Laser without a floating branch
+        uses: actions/checkout@v4
+        with:
+          repository: nyantorusabu/NLaser
+          ref: ${{ steps.laser.outputs.commit }}
+          path: ne-laser-src
+          persist-credentials: false
+      - name: Verify fetched source
+        env:
+          EXPECTED: ${{ steps.laser.outputs.commit }}
+        run: test "$(git -C ne-laser-src rev-parse HEAD)" = "$EXPECTED"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Assemble the source-pinned game
+        working-directory: ne-laser-src
+        run: |
+          sh tools/fetch-original.sh "$RUNNER_TEMP/ne-project.json"
+          RELASER_REFERENCE="$RUNNER_TEMP/ne-project.json" sh build.sh
+      - name: Test the release assembler
+        run: node --test tools/assemble-ne-pages.test.mjs
+      - name: Assemble Hub root and nested game
+        run: node tools/assemble-ne-pages.mjs web ne-laser-src/web-dist "$RUNNER_TEMP/ne-pages" "$GITHUB_SHA"
+      - name: Smoke-test routes with a static server
+        run: node tools/ne-pages-smoke.mjs "$RUNNER_TEMP/ne-pages"
+      - name: Upload Pages deployment artifact
+        if: >-
+          github.ref == 'refs/heads/main' &&
+          vars.NE_PAGES_TARGET == 'game.nyaitter.jp' &&
+          vars.NE_PAGES_RELEASE_READY == 'true' &&
+          ((github.event_name == 'push' && vars.NE_PAGES_AUTOPUBLISH == 'true') ||
+           (github.event_name == 'workflow_dispatch' && inputs.deploy))
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: ${{ runner.temp }}/ne-pages
+
+  deploy:
+    needs: build
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      vars.NE_PAGES_TARGET == 'game.nyaitter.jp' &&
+      vars.NE_PAGES_RELEASE_READY == 'true' &&
+      ((github.event_name == 'push' && vars.NE_PAGES_AUTOPUBLISH == 'true') ||
+       (github.event_name == 'workflow_dispatch' && inputs.deploy))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@v5
+        id: config
+      - name: Stop if the Pages custom domain is not the new target
+        env:
+          PAGES_HOST: ${{ steps.config.outputs.host }}
+        run: test "$PAGES_HOST" = game.nyaitter.jp
+      - uses: actions/deploy-pages@v4
+        id: deployment
+      - name: Verify the published commit
+        run: |
+          actual=$(curl -fSs --retry 4 --max-time 15 "https://game.nyaitter.jp/ne-build.json?release=$GITHUB_SHA" | jq -er .commit)
+          test "$actual" = "$GITHUB_SHA"
+          curl -fSs --retry 3 --max-time 15 -o /dev/null https://game.nyaitter.jp/play/013/
