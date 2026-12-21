@@ -1,3 +1,4 @@
+import {apiTarget} from './api-origin.mjs';
 import {validRankedChartId} from './score-submission.mjs';
 import {validateReplay} from './replay.mjs';
 
@@ -9,7 +10,8 @@ const idxOk=(n,min,max)=>Number.isSafeInteger(n)&&n>=min&&n<=max;
 const urlFor=id=>SCOREBOARDS+'/'+encodeURIComponent(id)+'/entries';
 const pageQuery=offset=>'?limit='+boardPageSize+'&offset='+offset;
 async function get(path,signal,send){
- const r=await send(path,{credentials:'same-origin',mode:'same-origin',redirect:'error',cache:'no-store',signal,headers:{Accept:'application/json'}});
+ const {url,credentials,mode}=apiTarget(path);
+ const r=await send(url,{credentials,mode,redirect:'error',cache:'no-store',signal,headers:{Accept:'application/json'}});
  if(!r.headers.get('content-type')?.toLowerCase().includes('application/json'))throw new BoardError(r.ok?503:r.status,'board_unavailable');
  let data;try{data=await r.json();}catch{throw new BoardError(502,'board_unavailable');}
  if(!r.ok)throw new BoardError(r.status,data?.code??'board_unavailable');

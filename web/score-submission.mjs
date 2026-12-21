@@ -1,3 +1,4 @@
+import {apiTarget} from './api-origin.mjs';
 // Result upload is opt-in. No account polling, network request or background synchronization
 // occurs merely because a play finished, history is zero, or an account is linked.
 import {validateReplay} from './replay.mjs';
@@ -32,7 +33,8 @@ export async function uploadReplayScore(replay,{publishReplay=false,rankedChartI
   const body=JSON.stringify({schema:SCORE_SUBMISSION_SCHEMA,audience:SCORE_PUBLIC_AUDIENCE,rankedChartId,replay:wire});
   if(encoder.encode(body).length>SCORE_SUBMISSION_MAX_BYTES)return {ok:false,code:'submission_too_large'};
   try{
-    const r=await fetcher(SCORE_SUBMISSION_ROUTE,{method:'POST',credentials:'same-origin',mode:'same-origin',
+    const {url,credentials,mode}=apiTarget(SCORE_SUBMISSION_ROUTE);
+    const r=await fetcher(url,{method:'POST',credentials,mode,
       redirect:'error',cache:'no-store',headers:{'Content-Type':'application/json'},body,signal});
     const outcome=await r.json();
     if((r.status===200||r.status===201)&&outcome?.ok===true&&Number.isSafeInteger(outcome.submissionId)&&outcome.submissionId>0)

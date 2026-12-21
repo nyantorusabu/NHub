@@ -56,7 +56,7 @@ jobs:
           sh tools/fetch-original.sh "$RUNNER_TEMP/ne-project.json"
           RELASER_REFERENCE="$RUNNER_TEMP/ne-project.json" sh build.sh
       - name: Test the release assembler
-        run: node --test tools/assemble-ne-pages.test.mjs
+        run: node --test tools/assemble-ne-pages.test.mjs tools/api-origin.test.mjs
       - name: Assemble Hub root and nested game
         env:
           LASER_COMMIT: ${{ steps.laser.outputs.commit }}

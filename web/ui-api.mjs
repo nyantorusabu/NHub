@@ -1,3 +1,4 @@
+import {apiTarget} from './api-origin.mjs';
 export {SCOREBOARDS as BOARDS} from './scoreboard-client.mjs';
 import {validRankedChartId} from './score-submission.mjs';
 import {versionOk} from './versions.mjs';
@@ -13,7 +14,8 @@ export const subId=s=>/^[1-9]\d{0,15}$/.test(String(s))&&Number.isSafeInteger(Nu
 export function query(path,values){const qs=new URLSearchParams();for(const [k,v] of Object.entries(values))if(v!==null&&v!==undefined&&v!=='')qs.set(k,String(v));return qs.size?path+'?'+qs:path;}
 export class ApiError extends Error{constructor(status,code){super(code);this.status=status;this.code=code;}}
 export async function read(path,init={},send=fetch){
- const resp=await send(path,{...init,credentials:'same-origin',redirect:'error',headers:{'Accept':'application/json',...init.headers}});
+ const {url,credentials,mode}=apiTarget(path);
+ const resp=await send(url,{...init,credentials,mode,redirect:'error',headers:{'Accept':'application/json',...init.headers}});
  if(!resp.headers.get('content-type')?.toLowerCase().includes('application/json'))throw new ApiError(resp.status===403?403:503,'API_NOT_CONNECTED');
  let body;try{body=await resp.json();}catch{throw new ApiError(502,'BAD_RESPONSE');}
  if(!resp.ok)throw new ApiError(resp.status,body?.error?.code||body?.code||'UNKNOWN');return body;
