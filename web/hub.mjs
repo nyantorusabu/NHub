@@ -1,4 +1,5 @@
 import {apiTarget} from './api-origin.mjs';
+import {loginEnabled,readSession,startLogin,logout} from './nyaitter-login.mjs';
 import {versionOk,versionsView,itemFilePath} from './versions.mjs';
 import {linkedBoards} from './catalog-boards.mjs';
 import {nodenoteActions,youtubeInput} from './nodenote-playback.mjs';
@@ -10,7 +11,7 @@ const root=document.querySelector('#view'),main=document.querySelector('#main'),
 const E=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const icons={back:'<path d="M15 5 8 12l7 7"/>',search:'<circle cx="10" cy="10" r="6"/><path d="m14.6 14.6 5 5"/>',plus:'<path d="M12 5v14M5 12h14"/>',down:'<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>'};
 const icon=k=>'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'+icons[k]+'</svg>';
-const tabTitle=t=>({scores:'スコア・リプレイ',maps:'創作譜面',plugins:'Plugin'})[t];
+const tabTitle=t=>({account:'アカウント',scores:'スコア・リプレイ',maps:'創作譜面',plugins:'Plugin'})[t];
 const appRoute=(p,args={})=>query('#/'+p,args);
 const nameOf=k=>k==='map'?'譜面':'Plugin';
 const back=(to,label)=>'<a class="back" href="'+E(to)+'">'+icon('back')+E(label)+'</a>';
@@ -59,7 +60,7 @@ function entries(c,r){const b=knownBoards.get(r.id)?.overview,title=b?.title||r.
  pages(c,{key:'entries',box:$('#results'),css:'entries',nextKey:'nextOffset',first:0,empty:['公開スコアはまだありません','リプレイ付きの提出が受理されると、ここに表示されます。'],fetchAt:async offset=>{const p=await boardReader.entries(r.id,offset,c.signal);if(c.n===routeNr)setBoardHeading(r.id,p.overview);return p;},row:x=>entryRow(x,r.id)});}
 
 async function actor(c,box,onReady){
- busy(box);try{const x=await read(SESSION,{signal:c.signal});if(c.n!==routeNr)return;valid(x&&Object.hasOwn(x,'user'));if(!x.user){state(box,'ログインが必要です','投稿・評価には Nyaitter アカウントの連携が必要です。');return;}
+ busy(box);try{const x=await read(SESSION,{signal:c.signal});if(c.n!==routeNr)return;valid(x&&Object.hasOwn(x,'user'));if(!x.user){state(box,'ログインが必要です','投稿・評価には Nyaitter アカウントの連携が必要です。');if(loginEnabled())box.querySelector('.statusbox').insertAdjacentHTML('beforeend','<a class="btn primary" href="#/account">ログインへ</a>');return;}
  valid(typeof x.user.displayName==='string'&&x.user.displayName.trim());onReady(x.user);
  }catch(e){if(c.n===routeNr)fail(box,e,()=>actor(c,box,onReady));}
 }
@@ -131,11 +132,54 @@ async function replay(c,r){
  button.onclick=()=>{if(playing){stop();return;}if(pos>=end)pos=0;playing=true;button.textContent='一時停止';last=performance.now();draw();raf=requestAnimationFrame(tick);};button.disabled=seek.disabled=end===0;seek.oninput=()=>{pos=Number(seek.value);last=performance.now();draw();};const hidden=()=>{if(document.hidden)stop();};document.addEventListener('visibilitychange',hidden);dispose=()=>{stop();document.removeEventListener('visibilitychange',hidden);};draw();
  }catch(e){if(c.n===routeNr)fail(box,e,()=>replay(c,r));}
 }
+function accountIndicator(user){
+ const a=document.querySelector('#account-link');
+ if(a)a.textContent=user?'アカウント':'ログイン';
+}
+async function account(c,confirmLogout=false){
+ root.innerHTML=hero('ACCOUNT','アカウント','Nyaitter アカウントで Ne:Hub にログインできます。')+'<section id="account-panel" class="section" aria-label="アカウント連携"></section>';
+ const box=$('#account-panel');
+ if(!loginEnabled()){
+  state(box,'アカウント連携を利用できません','この配信先では Nyaitter 認可が設定されていません。');
+  return;
+ }
+ busy(box);
+ try{
+  const user=confirmLogout?null:await readSession(c.signal);
+  if(c.n!==routeNr)return;
+  accountIndicator(user);
+  box.setAttribute('aria-busy','false');
+  box.innerHTML='<div class="panel detail"><h2>'+(user?'ログイン中':'Nyaitter でログイン')+'</h2><p>'+
+   (user?E(user.displayName)+'<br><span class="quiet">このサイトのセッションからログアウトします。Nyaitter との連携は解除されません。</span>':'Nyaitter の認可画面に移動します。Ne:Hub には Nyaitter のパスワードを入力しません。')+
+   '</p><div><button class="btn '+(user?'':'primary')+'" type="button">'+(user?'ログアウト':'Nyaitter でログイン')+'</button></div><p class="live" role="status">'+(confirmLogout&&!user?'ログアウトしました。':'')+'</p></div>';
+  const button=$('button',box),status=$('.live',box);
+  button.onclick=async()=>{
+   button.disabled=true;
+   status.textContent=user?'ログアウト中…':'Nyaitter に接続中…';
+   try{
+    if(user){await logout(c.signal);if(c.n===routeNr)account(c,true);}
+    else {const target=await startLogin(c.signal);if(c.n===routeNr)location.assign(target);}
+   }catch(err){
+    if(c.n!==routeNr||err?.name==='AbortError')return;
+    button.disabled=false;
+    status.textContent=errorText(err).join(' ');
+   }
+  };
+  if(confirmLogout)button.focus();
+ }catch(err){if(c.n===routeNr)fail(box,err,()=>account(c));}
+}
 function render(first=false){
  if(location.hash==='#main'){main.focus();return;}const r=route(location.hash),c=start();document.title=tabTitle(r.tab)+' | Ne:Hub';
  document.querySelectorAll('[data-tab]').forEach(a=>{if(a.dataset.tab===r.tab)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});
- const fn={boards,entries,catalog,item,upload,replay}[r.page];if(fn)fn(c,r);else{root.innerHTML=back('#/scores','Ne:Hub トップ')+hero('NOT FOUND','ページが見つかりません','リンクを確認してください。');}
+ const fn={boards,entries,catalog,item,upload,replay,account}[r.page];if(fn){if(r.page==='account')account(c);else fn(c,r);}else{root.innerHTML=back('#/scores','Ne:Hub トップ')+hero('NOT FOUND','ページが見つかりません','リンクを確認してください。');}
  if(!first){main.focus({preventScroll:true});window.scrollTo(0,0);}
 }
 window.addEventListener('hashchange',()=>render());render(true);
+// The fixed OAuth callback returns to / without any token or redirect query.
+// Re-read authoritative API session on that fresh page or bfcache restoration.
+function checkReturnedSession(){
+ if(loginEnabled()&&!location.hash)readSession().then(accountIndicator).catch(()=>{});
+}
+checkReturnedSession();
+window.addEventListener('pageshow',e=>{if(e.persisted)checkReturnedSession();});
 

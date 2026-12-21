@@ -27,6 +27,9 @@ export function errorText(e){
  if(e?.code==='NDNT_AUDIO_NOT_APPROVED')return ['楽曲の取得が許可されていません','取得・同梱・配布が許可された公開楽曲を指定してください。'];
  if(e?.code==='NDNT_AUDIO_UNAVAILABLE'||e?.code==='NDNT_AUDIO_INVALID'||e?.code==='NDNT_AUDIO_TOO_SHORT')return ['楽曲を準備できませんでした','この版は未提出です。公開状況と動画が譜面に対応しているか確認してください。'];
  if(e?.code==='NDNT_AUDIO_BUSY'||e?.code==='NDNT_AUDIO_TIMEOUT')return ['楽曲の準備が完了しませんでした','この版は未提出です。しばらくしてからもう一度お試しください。'];
+ if(e?.code==='BAD_AUTH_REDIRECT')return ['ログインを開始できません','確認済みの Nyaitter 認可ページと一致しなかったため、移動しませんでした。'];
+ if(e?.code==='NYAITTER_UNAVAILABLE')return ['Nyaitter に接続できません','しばらくしてからログインをやり直してください。'];
+ if(e?.code==='LOGOUT_NOT_CONFIRMED')return ['ログアウトを確認できません','アカウントの状態を読み直してください。'];
  if(e?.code==='AUTH_UNAVAILABLE')return ['アカウント連携が未接続です','Nyaitter の認証サービスが利用できるまで、投稿と評価はできません。'];
  if(e?.code==='STORAGE_UNAVAILABLE')return ['ストレージに接続できません','NyaitterUserStorage の容量やファイルを読み書きできません。'];
  if(e?.code==='not_configured'||e?.code==='API_NOT_CONNECTED')return ['サービス未接続','Ne:Server に接続できません。接続後にもう一度お試しください。'];
@@ -42,6 +45,7 @@ export function route(hash){
  const [path,qs='']=String(hash).replace(/^#\/?/,'').split('?'), p=path.split('/');try{for(let i=0;i<p.length;i++)p[i]=decodeURIComponent(p[i]);}catch{return {tab:'scores',page:'missing'};}
  const [tab='scores',action,id,play]=p;const q=new URLSearchParams(qs);
  if(!path)return {tab:'scores',page:'boards'};
+ if(tab==='account'&&p.length===1&&!qs)return {tab,page:'account'};
  if(tab==='scores'&&p.length===1)return {tab,page:'boards'};
  if(tab==='scores'&&action==='board'&&boardId(id)&&(p.length===3||(p.length===4&&subId(play))))return {tab,page:p.length===4?'replay':'entries',id,play};
  if(tab==='maps'||tab==='plugins'){

@@ -1,7 +1,12 @@
-const HUB_ORIGIN = 'https://game.nyaitter.jp';
+export const HUB_ORIGIN = 'https://game.nyaitter.jp';
 const LIVE_API_ORIGIN = 'https://ne-api.nyaitter.jp';
+export const AUTH_START='/api/auth/nyaitter/start',AUTH_LOGOUT='/api/auth/nyaitter/logout';
 
 export function apiTarget(path, pageOrigin = globalThis.location?.origin) {
+  if(path===AUTH_START||path===AUTH_LOGOUT){
+    if(pageOrigin!==HUB_ORIGIN)throw new TypeError('Nyaitter authorization requires the public game origin');
+    return {url:LIVE_API_ORIGIN+path,credentials:'include',mode:'cors'};
+  }
   if (typeof path !== 'string' || !/^\/api\/(?:hub|v1)(?:\/|\?|$)/.test(path) || /[\\\r\n#]/.test(path)) {
     throw new TypeError('Expected an application API path');
   }

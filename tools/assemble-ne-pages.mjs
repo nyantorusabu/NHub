@@ -1,6 +1,8 @@
+import { configureConsentBase } from '../web/nyaitter-login.mjs';
 import { cp, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
 
+const consentBase=process.env.NE_NYAITTER_CONSENT_BASE?configureConsentBase(process.env.NE_NYAITTER_CONSENT_BASE):null;
 const [hubArg,gameArg,outArg,commit,gameCommit] = process.argv.slice(2);
 if (!hubArg || !gameArg || !outArg || !/^[a-f0-9]{40}$/.test(commit ?? '') || (gameCommit !== undefined && !/^[a-f0-9]{40}$/.test(gameCommit))) {
   throw new Error('Usage: assemble-ne-pages.mjs HUB_DIR GAME_DIR NEW_OUTPUT_DIR FULL_COMMIT_SHA [GAME_COMMIT_SHA]');
@@ -36,6 +38,9 @@ for (const {src,dest} of scopes) {
   await mkdir(dest,{recursive:true});
   await cp(src,dest,{recursive:true,force:true,dereference:false});
 }
+if(inputs[0].has('nyaitter-consent.mjs')){
+  await writeFile(join(out,'nyaitter-consent.mjs'),'export const CONSENT_BASE = '+JSON.stringify(consentBase)+';\n');
+} else if(consentBase) throw new Error('Publishing auth requires the Hub consent module');
 await writeFile(join(out,'.nojekyll'),'');
 await writeFile(join(out,'CNAME'),'game.nyaitter.jp\n');
 await writeFile(join(out,'ne-build.json'),JSON.stringify({commit,hub:'/',game:'/play/013/',...(gameCommit?{gameCommit}:{})})+'\n');
