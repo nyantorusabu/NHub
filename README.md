@@ -9,4 +9,6 @@ GitHub Actionsが同一コミットから静的サイトを構築。/ に Ne:Hub
 - 確認箇所: /と/play/013/、WASM、元譜面カタログ、commitの証明。静的スモークは実バックエンド・公開CORS・実機の代用ではない。
 
 ## Ne:Hubを配備ホストにする版
-Hubのフロントソースを `web/` に置き、このテンプレートのビルドヘルパーとworkflowを使う。NLaserのソースはコピーせず、`nelaser-source.json` に上流の確認済み不変commitを記録。現行サンプルSHAは配備許可ではない。旧Cursor/CNAME/auth/storageが維持されることを検証した上で、deploy varsを有効化する。新しいゲーム版が出るたびにHub側の固定SHAをレビュー済み自動PRで上げる案は別工程。
+Hubのフロントソースを `web/` に置き、このテンプレートのビルドヘルパーとworkflowを使う。NLaserのソースはコピーせず、`nelaser-source.json` に上流の確認済み不変commitを記録。現行サンプルSHAは配備許可ではない。旧オリジンの保存データ・CNAME・認証が維持されることを検証した上で、deploy varsを有効化する。新しいゲーム版が出るたびにHub側の固定SHAをレビュー済み自動PRで上げる案は別工程。
+
+現時点の `main` は公開候補のビルドと検証のみです。旧013.nyaitter.jpの稼働版と保存データを変更しません。
