@@ -41,6 +41,18 @@ test('Hub cannot preoccupy the nested game path',async t=>{
  await assert.rejects(run(process.execPath,[assembler,f.hub,f.game,f.out,sha]),/overlaps game output/);
 });
 
+test('the old-origin export stays in the game input and out of the Hub mount',async t=>{
+ const f=await fixture(t);
+ const file=join(f.game,'migration','index.html');
+ await mkdir(join(f.game,'migration'));
+ await writeFile(file,'legacy export');
+ await writeFile(join(f.game,'profile-migration.mjs'),'current importer');
+ await run(process.execPath,[assembler,f.hub,f.game,f.out,sha]);
+ assert.equal(await readFile(file,'utf8'),'legacy export');
+ await assert.rejects(readFile(join(f.out,'play/013/migration/index.html')),{code:'ENOENT'});
+ assert.equal(await readFile(join(f.out,'play/013/profile-migration.mjs'),'utf8'),'current importer');
+});
+
 test('combined artifact records verified immutable game source separately',async t=>{
  const f=await fixture(t), gameCommit='b'.repeat(40);
  await assert.rejects(run(process.execPath,[assembler,f.hub,f.game,f.out,sha,'main']),/Usage/);

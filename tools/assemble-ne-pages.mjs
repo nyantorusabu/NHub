@@ -37,7 +37,10 @@ if ([...inputs[0]].some(s=>s==='play'||s.startsWith('play'+sep))) throw new Erro
 await mkdir(out);
 for (const {src,dest} of scopes) {
   await mkdir(dest,{recursive:true});
-  await cp(src,dest,{recursive:true,force:true,dereference:false});
+  // Only the old 013 origin can export its browser storage. Leave its
+  // standalone migration page in NLaser's build, outside the Hub mount.
+  await cp(src,dest,{recursive:true,force:true,dereference:false,
+    filter:path=>src!==game||path!==join(game,'migration')});
 }
 if(inputs[0].has('nyaitter-consent.mjs')){
   await writeFile(join(out,'nyaitter-consent.mjs'),'export const CONSENT_BASE = '+JSON.stringify(consentBase)+';\n');
