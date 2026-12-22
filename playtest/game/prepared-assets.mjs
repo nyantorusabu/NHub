@@ -103,7 +103,7 @@ export async function prepareCatalogue(plan,{readCharts,step=()=>{},validate=pro
  const audio=batch([...plan.recordings],async(item,signal)=>{
   const [asset,title]=item;
   const local=privateRecording?.(asset);
-  if(privateRecording&&!local&&!publicScratch)throw Error('This recording is not in the playtest.');
+  if(privateRecording&&!local&&!publicScratch)throw Error('This recording is not available in the game.');
   const key=local?'preview-audio:'+local.sha:audioDownloadKey(asset);
   try{
    let bytes=await readDownloaded(key,signal,5000);
@@ -112,9 +112,9 @@ export async function prepareCatalogue(plan,{readCharts,step=()=>{},validate=pro
    if(!bytes){
     if(local){
      bytes=(await gameMedia(fetcher)).music;
-     if(bytes.byteLength!==local.size)throw Error('試遊版の録音が不完全です。');
+     if(bytes.byteLength!==local.size)throw Error('ゲームの音源が不完全です。');
      const got=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('');
-     if(got!==local.sha)throw Error('試遊版の録音が異なります。');
+     if(got!==local.sha)throw Error('ゲームの音源が異なります。');
     }else if(publicScratch){
      // Public built-in ids are exclusively from the pinned original index;
      // this does not turn arbitrary imported URLs into public audio sources.

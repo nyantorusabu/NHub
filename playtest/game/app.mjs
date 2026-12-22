@@ -1375,7 +1375,8 @@ function trackFor(song,packId=activePack,songIndex=songs.indexOf(song)){
   const {row,audioAsset}=track;
   const pack=packs.get(packId),approved=approvedAudio(packId,song.title);
   const remote=pack?.remoteAudio?.[row]??audioAsset??approved?.asset;
-  return {...track,title:song.title,packId,packaged:pack?.packageMaps?.[row]?.media,embedded:pack?.embeddedAudio?.[row],remote:isScratchSoundAsset(remote)?remote:null,approved};
+  const originalRecording=isScratchSoundAsset(remote)&&(packId==='original'||pack?.originalRecordingAudio?.[row]===remote);
+  return {...track,title:song.title,packId,packaged:pack?.packageMaps?.[row]?.media,embedded:pack?.embeddedAudio?.[row],remote:isScratchSoundAsset(remote)?remote:null,originalRecording,approved};
 }
 async function audioRecord(id){
   if(songAudio.has(id))return songAudio.get(id);
@@ -1418,7 +1419,7 @@ function decodeTrack(track){
    catch(e){check();unreadableAudio.add(assigned);}
   }
   let recording;
-  if(track.packId==='original'){
+  if(track.originalRecording){
    recording=preparedCatalogue.audio.get(track.remote);
    if(!recording)throw Error(preparedCatalogue.failures?.has(track.remote)?'公式Scratchの音源を取得できませんでした。この曲は再生できません。再読込で再試行できます。':'内蔵音源がありません。再読み込みしてください。');
   }else if(track.packaged){
@@ -2103,9 +2104,6 @@ async function launchChartEditor(song,entry,origin,options={}){
  if(editorOpening?.generation===selectionGeneration)return;
  const baseId=activePack,basePack=packs.get(baseId);
  const blankStart=Boolean(options.blank);
- if((privateSitePreview||publicPlaytest)&&baseId==='original'&&!blankStart&&(privateSitePreview||Boolean(previewLocal?.(trackFor(song)?.remote)))){
-  change('試遊版の収録曲はプレイ専用です。Editは読み込んだMapでお試しください。');return;
- }
  let draftTrack=blankStart?null:trackFor(song);
  const job={generation:selectionGeneration};editorOpening=job;
  pickList.setAttribute('aria-busy','true');
@@ -2173,7 +2171,7 @@ async function launchChartEditor(song,entry,origin,options={}){
    if(!audioFile&&draftTrack?.embedded)audioFile=raw?await readScratchAudio(raw,draftTrack.embedded):null;
    if(!destination&&packageMap?.entry&&packageMap.glyphs.length)
     raw=await (await import('./package-formats.mjs')).readPackageMapArchive(await ownedArchive(),packageMap.entry);
-   if(!audioFile&&draftTrack?.remote&&!draftTrack.embedded)audioFile=baseId==='original'?preparedCatalogue.audio.get(draftTrack.remote):
+   if(!audioFile&&draftTrack?.remote&&!draftTrack.embedded)audioFile=draftTrack.originalRecording?preparedCatalogue.audio.get(draftTrack.remote):
     local?.recordings.get(draftTrack.remote)??await readPackRecording(currentId,draftTrack.remote);
    return audioFile;
   };
@@ -2232,11 +2230,15 @@ async function launchChartEditor(song,entry,origin,options={}){
     const {downloadBeatMap,exportNativeChart,exportScratchChart}=await import('./beatmap-export.mjs');
     const current=destination??basePack,currentId=current.id,local=sessionPacks.get(currentId);
     const assignedId=savedTrackId??draftTrack?.id;
-    let audioFile=recording??(await resolveEditorAudio(recording)),raw=null;
+    const assigned=recording??(assignedId?(await audioRecord(assignedId))?.file:null);
+    // Built-in recordings remain referenced for in-game preview and local
+    // copies. Export the authored map, not these separately licensed files.
+    const chartOnly=draftTrack?.originalRecording&&!assigned;
+    let audioFile=chartOnly?null:assigned??(await resolveEditorAudio(recording)),raw=null;
     if(current.localGlyphs||(!audioFile&&draftTrack?.embedded))raw=local?.archive??await readPackArchive(currentId);
     if(!destination&&packageMap?.entry&&packageMap.glyphs.length)
      raw=await (await import('./package-formats.mjs')).readPackageMapArchive(await ownedArchive(),packageMap.entry);
-    if(!audioFile&&(draftTrack?.packaged||draftTrack?.embedded||draftTrack?.remote))throw Error('現在の音源が見つかりません。PackageまたはMapを取り込み直すか、音源を指定してください。');
+    if(!chartOnly&&!audioFile&&(draftTrack?.packaged||draftTrack?.embedded||draftTrack?.remote))throw Error('現在の音源が見つかりません。PackageまたはMapを取り込み直すか、音源を指定してください。');
     const preservedGlyphs=current.preparedGlyphs?(local?.glyphs??await readPackGlyphs(currentId)):null;
     const readGlyph=async asset=>preservedGlyphs?.get(asset)??(raw?await readScratchGlyph(raw,asset):null);
     const glyphs=(!destination?packageMap?.glyphs:null)??current.glyphs??[];
@@ -2273,9 +2275,8 @@ async function launchChartEditor(song,entry,origin,options={}){
    }
    if(isNew&&draftTrack?.embedded&&!archive&&(!asCopy||!assignedAudio&&!prior))throw Error('編集コピーの音源を保存できません。');
    let recording=null;
-   if(isNew&&draftTrack?.remote&&!draftTrack.embedded){
-    const blob=baseId==='original'?preparedCatalogue.audio.get(draftTrack.remote):
-      sessionPacks.get(baseId)?.recordings.get(draftTrack.remote)??await readPackRecording(baseId,draftTrack.remote);
+   if(isNew&&draftTrack?.remote&&!draftTrack.embedded&&!draftTrack.originalRecording){
+    const blob=sessionPacks.get(baseId)?.recordings.get(draftTrack.remote)??await readPackRecording(baseId,draftTrack.remote);
     if(!(blob instanceof Blob)||!blob.size)throw Error('準備済みの音源がありません。PackageまたはMapを取り込み直してください。');
     recording=[draftTrack.remote,blob];
    }
@@ -2289,6 +2290,7 @@ async function launchChartEditor(song,entry,origin,options={}){
      localGlyphs:Boolean(keepExisting?destination.localGlyphs:archive&&(basePack.localGlyphs||packageGlyphs.length)),
      sourceKind:'standalone-map',sourceFormat:'editor-copy'};
    if(draftTrack?.remote)next.remoteAudio={[row]:draftTrack.remote};
+   if(draftTrack?.originalRecording)next.originalRecordingAudio={[row]:draftTrack.remote};
    if(draftTrack?.embedded)next.embeddedAudio={[row]:draftTrack.embedded};
    const copyTo=JSON.stringify([targetId,row,chart.title,chart.bpm,chart.offset]);
    const copySource=asCopy?(savedTrackId??draftTrack?.id):(saved?savedTrackId:draftTrack?.id);

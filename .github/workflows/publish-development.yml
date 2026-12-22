@@ -26,6 +26,17 @@ jobs:
           set -eu
           curl --proto '=https' --location --fail --silent --show-error --retry 3 --max-time 35 'https://assets.scratch.mit.edu/internalapi/asset/67995dbfb69181574ff3219b5dbc8d29.mp3/get/' -o "$RUNNER_TEMP/music.bin"
           node tools/playtest/build.mjs "$RUNNER_TEMP/music.bin" "$RUNNER_TEMP/site" "$GITHUB_SHA" "$RUNNER_TEMP"
+      - name: Retain the last development build for already-open game tabs
+        uses: actions/checkout@v4
+        with:
+          ref: abace52211b0b9e36b3251c4aef4f941797e1341
+          path: previous-development
+          persist-credentials: false
+      - name: Rebuild the pinned prior asset graph without changing entry URLs
+        working-directory: previous-development
+        run: |
+          node tools/playtest/build.mjs "$RUNNER_TEMP/music.bin" "$RUNNER_TEMP/prior" abace52211b0b9e36b3251c4aef4f941797e1341 "$RUNNER_TEMP"
+          cp -a "$RUNNER_TEMP/prior/ne-releases/." "$RUNNER_TEMP/site/ne-releases/"
       - uses: actions/upload-pages-artifact@v3
         with:
           path: ${{ runner.temp }}/site
