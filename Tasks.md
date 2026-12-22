@@ -14,7 +14,7 @@
 
 ## フルEAの承認条件（未達）
 - [ ] 配信担当: 新NHubのActions Pages、カスタムドメイン、HTTPSと保護環境を確認。旧013の設定は不変。公開404のまま配信済みとしない。
-- [ ] 運用担当: ne-apiのDNS/TLS、正しいAPI Origin、専用アプリとcallback、NUS本番DBとアプリ枠、審査と楽曲の権利承認。合成ログインを本番認証とみなさない。
+- [ ] 運用担当: ne-apiのDNS/TLS、正しいAPI Origin、通常のアプリ登録とcallback、共通ストレージの保存権限とアプリ枠、審査と楽曲の権利承認。合成ログインを本番認証とみなさない。
 - [ ] 認証・QA: 実Nyaitterのauth_urlと同一のNE_NYAITTER_CONSENT_BASE。許可された実アカウントでlogin→callback→session→logout。非対象Originの拒否。
 - [ ] 通しQA: 実音源でのゲーム開始、アセット利用条件、ランキング提出と元リプレイ、譜面/Pluginの投稿・審査・NUS版保持とダウンロード、旧保存の取込。実物理端末とWebKit確認。Note v2は別差分でnoteIds/linkIdsをレーンに誤投影しない。
 - [ ] 配備承認: 全条件を通してからtarget/READYを承認し初回手動。失敗時は自動公開停止・同じ新ホストで直前Hub/Gameペアに戻す。旧サイト変更なし。

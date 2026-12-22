@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | Ne:Hub | [8793518](https://github.com/nyantorusabu/NHub/commit/879351808804189719911a3e309df4befbc5c1c1) | この文書。ログイン、作品の投稿と審査、順位・リプレイ、配布用ファイルの組み立て |
 | Ne:013 / Ne:Laser | [335aeef](https://github.com/nyantorusabu/NLaser/commit/335aeef90051a598552cabea0de592f5b6e2e4bf) | [ゲームの引き継ぎ](https://github.com/nyantorusabu/NLaser/blob/dev/HANDOFF.md)。選曲、音声、開始前4カウント、旧譜面、録画、旧サイト移行 |
-| Ne:Server | [27c3b5e](https://github.com/nyantorusabu/NServer/commit/27c3b5e38070b381e629c866e8dc3190f3db1f83) | [サーバーの引き継ぎ](https://github.com/nyantorusabu/NServer/blob/dev/HANDOFF.md)。リレー、ゲーム設定、専用ストレージ、カタログ、再採点 |
+| Ne:Server | [58c6f88](https://github.com/nyantorusabu/NServer/commit/58c6f884c5c71730f66da5c174eb39566211e246) | [サーバーの引き継ぎ](https://github.com/nyantorusabu/NServer/blob/dev/HANDOFF.md)。リレー、ゲーム設定、保存権限の確認、カタログ、再採点 |
 
 ### 優先して再開する作業
 
@@ -56,11 +56,6 @@ node tools/ne-static-cohort.mjs audit "$work/store" "$edition"
 
 ## Nyaitter との接続点
 
-Ne:Hub の専用権限には Nyaitter 側の発行処理と Client の許可画面が関係する。保存元 `Ne-EA-Five-Source-Candidate.zip` の `source/` に、下記の変更履歴と対応するソースがある。Ne:側の3リポジトリに Nyaitter のソースや資格情報は含めていない。
+Nyaitter本体とClientは標準の認可フローを使う。保存版にあったNe:専用パッチは適用しない。NServerが要求するのは `profile:read` と `continuous_access` の2つ。ログイン後の保存・投稿・審査には、それぞれの権限を別途確認する。
 
-| 作業元 | 保存された変更 | 確認箇所 |
-| --- | --- | --- |
-| Nyaitter/Nyaitter | `12e88124` → `248bf9a`、`Nyaitter-base-to-candidate.mbox` | 専用スコープ、安定した利用者識別子、NUS、複数端末、カタログ権限 |
-| nyantorusabu/Client | `a3aea73` → `bd10f5f`、`Client-base-to-candidate.mbox` | 連携アプリの権限編集と保存、各言語の表示 |
-
-実接続前に、専用アプリの登録、コールバックURL、`app-storage:ne-hub` の同意と撤回、専用ストレージの読み戻しを確認する。以前の検証記録は [Tasks.md](Tasks.md) に残している。
+クラウド設定を使うには、安定したアカウント識別子とアプリ単位の保存権限を確認できるプロバイダーが必要。通常ログインだけの環境では `/api/hub/settings` が503を返す。端末内の設定を保持し、接続時には権限撤回と複数端末での競合も確認する。詳細は [NServer の保存仕様](https://github.com/nyantorusabu/NServer/blob/dev/docs/game-settings.md) を参照。
