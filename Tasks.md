@@ -1,5 +1,9 @@
 # Ne:Hub / フルEA配信前確認 (2026-12-22 JST)
 
+## 2026-12-22 JST の dev 復元
+
+[HANDOFF.md](HANDOFF.md) に固定した3リポジトリ、再現手順、未確認事項を記載。以下の公開状況や版番号は各作業時点の記録。
+
 ## 確認済み
 - [x] 公開ブラウザー: 02:39 JST に game.nyaitter.jp/ と /play/013/ はGitHub Pagesの404。旧013.nyaitter.jpはNe:Laserのロード画面を返した。ne-api.nyaitter.jp の直アクセスはHTTP/2接続エラー。
 - [x] Cloudflare担当のread-only照合: gameのCNAMEはDNS-onlyでnyantorusabu.github.io、ne-apiのレコードは0。旧ホストのDNSレコード種別はこの作業木では再取得できず、旧サイト継続のみ確認。名前解決とPages割当・配備は別。
