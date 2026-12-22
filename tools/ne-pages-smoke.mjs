@@ -40,6 +40,28 @@ try {
     }
     assert.ok(n>=2,'expected stylesheet and JS for '+path);
   }
+  const seenModules=new Set();
+  async function checkModule(path){
+    if(seenModules.has(path))return;
+    seenModules.add(path);
+    const mod=await get(path);
+    assert.match(mod.headers.get('content-type'),/^text\/javascript/);
+    const code=await mod.text();
+    const staticRefs=[...code.matchAll(/^\s*(?:import|export)\s+(?:[^'";]+?\s+from\s+)?['"]((?:\.\.?|)\/[^'"\n]+\.mjs)['"]/gm)];
+    const lazyRefs=[...code.matchAll(/\bimport\(\s*['"]((?:\.\.?|)\/[^'"\n]+\.mjs)['"]\s*\)/g)];
+    for(const [,ref] of [...staticRefs,...lazyRefs]){
+      const target=new URL(ref,origin+path);
+      assert.equal(target.origin,origin);
+      const isNested=path.startsWith('/play/013/');
+      assert.ok(!isNested||target.pathname.startsWith('/play/013/')||['/nyaitter-login.mjs','/hub-publication.mjs'].includes(target.pathname),
+        'Game module import escaped the configured mount: '+target.pathname);
+      await checkModule(target.pathname);
+    }
+  }
+  await checkModule('/hub.mjs');
+  await checkModule('/play/013/main.mjs');
+  await checkModule('/nyaitter-login.mjs');
+  console.log(seenModules.size+' first-party static and literal lazy modules verified.');
   const wasm=await get('/play/013/rustlaser.wasm');
   assert.match(wasm.headers.get('content-type'),/^application\/wasm/);
   assert.ok(WebAssembly.validate(await wasm.arrayBuffer()));

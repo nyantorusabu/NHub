@@ -1,3 +1,4 @@
+import {ndntGameHref,ndntReleasePaths} from './ndnt-launch.mjs';
 // An explicit user activation is the only way to contact YouTube. The API
 // authenticates the published revision; the browser never receives a player URL.
 const isVideoId=id=>typeof id==='string'&&id.length===11&&/^[A-Za-z0-9_-]{11}$/.test(id);
@@ -33,9 +34,14 @@ export function nodenoteActions(item){
  const youtubeNote=watchUrl?'この版の YouTube 動画を新しいタブで開きます。NODENOTE 拡張機能でプレイしてください。':
   status==='unavailable'||status==='available'?'この版について確認済みの YouTube 動画がありません。':
   'この版の YouTube 動画情報はまだ利用できません。';
- // No Ne:Laser game handoff has been verified. Never promote an API-provided URL or status to a playable link.
- const neLaserNote=state?.neLaser?.status==='audio_pending'?'この版の音源は準備中です。':
+ // Construct our own exact origin and revision; do not navigate to an API or caller URL.
+ const game=state?.neLaser,release=ndntReleasePaths(item.id,item.version);
+ const gameUrl=release&&game?.status==='available'&&game.bundleVersion===1&&game.importUrl===release.file&&
+  typeof game.bundleDigest==='string'&&/^[a-f0-9]{64}$/.test(game.bundleDigest)&&watchUrl?
+  ndntGameHref(release.id,release.version):null;
+ const neLaserNote=gameUrl?'同梱された音源とこの版の譜面を読み込み、難易度選択を開きます。':
+  state?.neLaser?.status==='audio_pending'?'この版の音源は準備中です。':
   state?.neLaser?.status==='unavailable'?'この版は Ne:Laser からまだプレイできません。':
   'この版を Ne:Laser で開く機能はまだ接続されていません。';
- return {watchUrl,youtubeNote,neLaserNote};
+ return {watchUrl,youtubeNote,gameUrl,neLaserNote};
 }

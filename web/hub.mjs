@@ -1,4 +1,9 @@
+import {defaultScoreMode,scoreBoardPath,scoreModeTitle,showScoreModes} from './score-modes.mjs';
+import {showInputReplay} from './score-replay-view.mjs';
+import {rankSource,rankSourceLabel} from './rank-source.mjs';
+import {createHubPublication} from './hub-publication.mjs';
 import {apiTarget} from './api-origin.mjs';
+import {loginEnabled,readSession,startLogin,logout} from './nyaitter-login.mjs';
 import {versionOk,versionsView,itemFilePath} from './versions.mjs';
 import {linkedBoards} from './catalog-boards.mjs';
 import {nodenoteActions,youtubeInput} from './nodenote-playback.mjs';
@@ -6,11 +11,12 @@ import {boardOverview,differences} from './overview.mjs';
 import {CATALOG,SESSION,BOARDS,formats,sources,fmt,timeCode,seg,boardId,itemId,subId,query,ApiError,read,errorText,route} from './ui-api.mjs';
 import {createScoreboardClient} from './scoreboard-client.mjs';
 const boardReader=createScoreboardClient();
+const publication=createHubPublication();
 const root=document.querySelector('#view'),main=document.querySelector('#main'),$=(s,r=root)=>r.querySelector(s);
 const E=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const icons={back:'<path d="M15 5 8 12l7 7"/>',search:'<circle cx="10" cy="10" r="6"/><path d="m14.6 14.6 5 5"/>',plus:'<path d="M12 5v14M5 12h14"/>',down:'<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>'};
 const icon=k=>'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'+icons[k]+'</svg>';
-const tabTitle=t=>({scores:'スコア・リプレイ',maps:'創作譜面',plugins:'Plugin'})[t];
+const tabTitle=t=>({account:'アカウント',scores:'スコア・リプレイ',maps:'創作譜面',plugins:'Plugin'})[t];
 const appRoute=(p,args={})=>query('#/'+p,args);
 const nameOf=k=>k==='map'?'譜面':'Plugin';
 const back=(to,label)=>'<a class="back" href="'+E(to)+'">'+icon('back')+E(label)+'</a>';
@@ -31,7 +37,11 @@ function catalogCard(x,k,tab){valid(x&&itemId(x.id)&&x.kind===k&&formats[k].incl
 function boardCard(b){valid(b&&boardId(b.rankedChartId));const overview=boardOverview(b.overview,b),id=b.rankedChartId;knownBoards.set(id,{overview});return '<a class="card" href="#/scores/board/'+seg(id)+'"><div class="badges">'+(overview.difficulty?label(overview.difficulty):'')+'</div><strong>'+E(overview.title||id)+'</strong><span class="meta">'+E(overview.author?'譜面作者：'+overview.author:'スコアを見る')+'</span></a>';}
 function differenceBlock(raw,base){const rows=differences(raw,base);return rows.length?'<details class="overview-diff"><summary>この記録の譜面表記</summary><dl class="facts">'+rows.map(({label,value})=>'<dt>'+E(label)+'</dt><dd>'+E(value)+'</dd>').join('')+'</dl></details>':'';}
 function setBoardHeading(id,value,fromReplay=false){const old=knownBoards.get(id)?.overview||{},m=boardOverview(value,old);knownBoards.set(id,{overview:m});const h=$('.hero h1'),p=$('.hero p');if(h&&!fromReplay)h.textContent=m.title||id;if(p)p.textContent=[fromReplay?(m.title||id):'',m.difficulty,m.author?'譜面作者：'+m.author:''].filter(Boolean).join(' ・ ')||'この譜面の公開スコア';}
-function entryRow(b,id){valid(b?.rankedChartId===id&&subId(b.submissionId)&&Number.isFinite(b.score));return '<article class="entry"><span class="position" aria-label="表示順">'+(Number.isInteger(b.position)?E(b.position):'·')+'</span><div><div class="inline"><span class="amount">'+scoreNumber(b.score)+'</span>'+label(b.rank)+'</div><p class="quiet">'+(b.publicPlayer?E(b.publicPlayer)+' ・ ':'')+'Just '+just(b.justPercent)+'</p>'+differenceBlock(b.overviewDifferences,knownBoards.get(id)?.overview)+'</div><a class="rowlink" href="#/scores/board/'+seg(id)+'/'+seg(b.submissionId)+'">リプレイ</a></article>';}
+function sourceBlock(v,revision){
+ const source=rankSource(v,revision);
+ return source?'<p class="quiet"><a href="#/maps/item/'+seg(source.workId)+'/v/'+seg(source.version)+'">'+E(rankSourceLabel(source))+'</a></p>':'';
+}
+function entryRow(b,id){valid(b?.rankedChartId===id&&subId(b.submissionId)&&Number.isFinite(b.score));return '<article class="entry"><span class="position" aria-label="表示順">'+(Number.isInteger(b.position)?E(b.position):'·')+'</span><div><div class="inline"><span class="amount">'+scoreNumber(b.score)+'</span>'+label(b.rank)+'</div><p class="quiet">'+(b.publicPlayer?E(b.publicPlayer)+' ・ ':'')+'Just '+just(b.justPercent)+'</p>'+sourceBlock(b.source)+differenceBlock(b.overviewDifferences,knownBoards.get(id)?.overview)+'</div><a class="rowlink" href="#/scores/board/'+seg(id)+'/'+seg(b.submissionId)+'">リプレイ</a></article>';}
 async function pages(c,{key,box,fetchAt,row,nextKey,buttonLabel='さらに表示',empty,css='cards',first=null}){
  let token=first,items=0,busyFlag=false;const seenTokens=new Set();
  async function load(){if(busyFlag||c.n!==routeNr)return;busyFlag=true;
@@ -55,11 +65,12 @@ function catalog(c,r){
 }
 function boards(c){root.innerHTML=hero('SCORE ARCHIVE','スコア・リプレイ','譜面と難易度を選んで、公開スコアとそのプレイの入力を確認。')+'<section class="section"><div class="sectionhead"><h2>譜面別のスコア</h2>'+label('Ne:013')+'</div><div id="results"></div><p class="notice">NODENOTE のスコア・リプレイは今後対応予定です。作品ファイルは<a href="#/maps?format=ndnt">創作譜面の .ndnt 一覧</a>から探せます。</p></section>';
  pages(c,{key:'scoreboards',box:$('#results'),nextKey:'nextOffset',first:0,empty:['公開ランキングはまだありません','集計対象の Ne:013 譜面が公開されると、ここに表示されます。'],fetchAt:offset=>boardReader.list(offset,c.signal),row:boardCard});}
-function entries(c,r){const b=knownBoards.get(r.id)?.overview,title=b?.title||r.id;root.innerHTML=back('#/scores','譜面別のスコア')+hero('SCOREBOARD',title,b?.difficulty?b.difficulty+' の公開スコア':'この譜面の公開スコア')+'<section class="section"><div class="sectionhead"><h2>スコア順</h2></div><div id="results"></div></section>';
- pages(c,{key:'entries',box:$('#results'),css:'entries',nextKey:'nextOffset',first:0,empty:['公開スコアはまだありません','リプレイ付きの提出が受理されると、ここに表示されます。'],fetchAt:async offset=>{const p=await boardReader.entries(r.id,offset,c.signal);if(c.n===routeNr)setBoardHeading(r.id,p.overview);return p;},row:x=>entryRow(x,r.id)});}
+function entries(c,r){const mode=r.mode??defaultScoreMode,b=knownBoards.get(r.id)?.overview,title=b?.title||r.id;root.innerHTML=back('#/scores','譜面別のスコア')+hero('SCOREBOARD',title,b?.difficulty?b.difficulty+' の公開スコア':'この譜面の公開スコア')+'<section class="section"><div class="sectionhead"><h2>スコア順</h2></div><nav id="score-modes" class="toolbar" aria-label="判定方式" hidden></nav><div id="results"></div></section>';
+ pages(c,{key:'entries',box:$('#results'),css:'entries',nextKey:'nextOffset',first:0,empty:['公開スコアはまだありません','リプレイ付きの提出が受理されると、ここに表示されます。'],fetchAt:async offset=>{const p=await boardReader.entries(r.id,offset,c.signal,mode);if(c.n===routeNr){setBoardHeading(r.id,p.overview);
+  showScoreModes($('#score-modes'),r.id,mode,p.replayJudgeVersions);}return p;},row:x=>entryRow(x,r.id)});}
 
 async function actor(c,box,onReady){
- busy(box);try{const x=await read(SESSION,{signal:c.signal});if(c.n!==routeNr)return;valid(x&&Object.hasOwn(x,'user'));if(!x.user){state(box,'ログインが必要です','投稿・評価には Nyaitter アカウントの連携が必要です。');return;}
+ busy(box);try{const x=await read(SESSION,{signal:c.signal});if(c.n!==routeNr)return;valid(x&&Object.hasOwn(x,'user'));if(!x.user){state(box,'ログインが必要です','投稿・評価には Nyaitter アカウントの連携が必要です。');if(loginEnabled())box.querySelector('.statusbox').insertAdjacentHTML('beforeend','<a class="btn primary" href="#/account">ログインへ</a>');return;}
  valid(typeof x.user.displayName==='string'&&x.user.displayName.trim());onReady(x.user);
  }catch(e){if(c.n===routeNr)fail(box,e,()=>actor(c,box,onReady));}
 }
@@ -85,9 +96,12 @@ function upload(c,r){
  f.onsubmit=async e=>{e.preventDefault();if(b.disabled||!f.reportValidity())return;if(!versionOk(f.elements.version.value)){msg.textContent='バージョンの名前に使用できない文字があります。';return;}if(revising&&f.elements.version.value===base){msg.textContent='新しいバージョン名を指定してください。';return;}const file=f.elements.file.files[0],ext=fileFormat();if(!file?.size||!formats[k].includes(ext)||(prior&&ext!==prior.format)||file.size>Math.min(revising?Infinity:storage.availableBytes,storage.maxFileBytes,(k==='map'&&ext!=='rlpack')?storage.mapMaxBytes:Infinity)){msg.textContent='対応する形式と容量のファイルを選んでください。';return;}
  let videoId=null;
  if(k==='map'&&ext==='ndnt'){try{videoId=youtubeInput(youtube?.value);if(!videoId)throw Error('この版に同梱する楽曲の YouTube 動画 URL または ID を入力してください。');}catch(err){msg.textContent=err.message;youtube?.focus();return;}}
- const data=new FormData(f);data.delete('nodenoteVideo');if(videoId)data.set('youtubeVideoId',videoId);data.set('kind',k);if(revising)data.set('baseVersion',base);b.disabled=true;f.setAttribute('aria-busy','true');msg.textContent=videoId?'楽曲を準備して譜面と一緒に提出しています…':'ファイルを送信中…';const controls=[...f.elements];controls.forEach(x=>x.disabled=true);
- try{const result=await read(revising?rootItem+'/versions':CATALOG,{method:'POST',body:data,signal:c.signal});if(c.n!==routeNr)return;const x=result?.item;valid(x&&itemId(x.id)&&x.kind===k&&x.status==='pending');const receipt='#/'+tab+'/item/'+seg(x.id)+(revising&&versionOk(x.version)?'/v/'+seg(x.version):'');box.innerHTML='<div class="statusbox" role="status"><strong>審査待ちです</strong><p>「'+E(x.title)+'」を受け付けました。公開一覧にはまだ載っていません。</p><a class="btn" href="'+E(receipt)+'">提出した作品を確認</a></div>';box.querySelector('a').focus();
- }catch(err){if(c.n!==routeNr)return;msg.textContent=err.status===409?'バージョンが重複しているか、元の版が更新されています。作品詳細を確認してください。':errorText(err).join('。').replaceAll('。。','。');controls.forEach(x=>x.disabled=false);if(youtube)youtube.disabled=onYoutube.hidden;f.setAttribute('aria-busy','false');}
+ const documentFields=Object.fromEntries(['title','version','description','license'].map(k=>[k,f.elements[k].value]));
+ const submission={...documentFields,kind:k,rightsConfirmed:f.elements.rightsConfirmed.checked,expectedAccount:user.id,quota:storage,
+  ...(revising?{workId:r.id,baseVersion:base}:{}),videoId,signal:c.signal};
+ b.disabled=true;f.setAttribute('aria-busy','true');msg.textContent=videoId?'楽曲を準備して譜面と一緒に提出しています…':'ファイルを送信中…';const controls=[...f.elements];controls.forEach(x=>x.disabled=true);
+ try{const x=await publication.submit(file,submission);if(c.n!==routeNr)return;valid(x&&itemId(x.id)&&x.kind===k&&x.status==='pending');const receipt='#/'+tab+'/item/'+seg(x.id)+(revising&&versionOk(x.version)?'/v/'+seg(x.version):'');box.innerHTML='<div class="statusbox" role="status"><strong>審査待ちです</strong><p>「'+E(x.title)+'」を受け付けました。公開一覧にはまだ載っていません。</p><a class="btn" href="'+E(receipt)+'">提出した作品を確認</a></div>';box.querySelector('a').focus();
+ }catch(err){if(c.n!==routeNr)return;msg.textContent=err.code==='ACCOUNT_CHANGED'||err.code==='RECEIPT_UNCONFIRMED'?err.message:err.status===409?'バージョンが重複しているか、元の版が更新されています。作品詳細を確認してください。':errorText(err).join('。').replaceAll('。。','。');controls.forEach(x=>x.disabled=false);if(youtube)youtube.disabled=onYoutube.hidden;if(['ACCOUNT_CHANGED','RECEIPT_UNCONFIRMED'].includes(err.code))b.disabled=true;f.setAttribute('aria-busy','false');}
  };
  });
 }
@@ -106,7 +120,9 @@ function nodenotePanel(item){
  const youtube=actions.watchUrl
   ? '<a class="btn primary" aria-describedby="nodenote-help" href="'+E(actions.watchUrl)+'" target="_blank" rel="noopener noreferrer">NODENOTEでプレイ</a>'
   : '<button class="btn" type="button" aria-describedby="nodenote-help" disabled>NODENOTEでプレイ</button>';
- return '<section class="panel section" aria-labelledby="play-heading"><div class="sectionhead"><h2 id="play-heading">この版をプレイ</h2></div><div class="play-actions"><div>'+youtube+'<p class="quiet" id="nodenote-help">'+E(actions.youtubeNote)+'</p></div><div><button class="btn" type="button" aria-describedby="nelaser-help" disabled>Ne:Laserでプレイ</button><p class="quiet" id="nelaser-help">'+E(actions.neLaserNote)+'</p></div></div><p class="notice">NODENOTE のスコア・リプレイは今後対応予定です。</p></section>';
+ const game=actions.gameUrl?'<a class="btn primary" aria-describedby="nelaser-help" href="'+E(actions.gameUrl)+'">Ne:Laserでプレイ</a>':
+  '<button class="btn" type="button" aria-describedby="nelaser-help" disabled>Ne:Laserでプレイ</button>';
+ return '<section class="panel section" aria-labelledby="play-heading"><div class="sectionhead"><h2 id="play-heading">この版をプレイ</h2></div><div class="play-actions"><div>'+youtube+'<p class="quiet" id="nodenote-help">'+E(actions.youtubeNote)+'</p></div><div>'+game+'<p class="quiet" id="nelaser-help">'+E(actions.neLaserNote)+'</p></div></div><p class="notice">NODENOTE のスコア・リプレイは今後対応予定です。</p></section>';
 }
 async function item(c,r){
  const {kind:k,tab,id}=r;root.innerHTML=back(lastCatalog[tab],tabTitle(tab)+'一覧')+'<div id="detailbox"></div>';const box=$('#detailbox');busy(box);
@@ -118,24 +134,116 @@ async function item(c,r){
  }catch(e){if(c.n===routeNr)fail(box,e,()=>item(c,r));}
 }
 async function replay(c,r){
- const id=r.id,sub=r.play,board=knownBoards.get(id)?.overview;root.innerHTML=back('#/scores/board/'+seg(id),'スコア一覧')+hero('INPUT REPLAY','入力リプレイ',board?[board.title,board.difficulty].filter(Boolean).join(' ・ '):id)+'<section id="data" class="section"></section>';const box=$('#data');busy(box);
- try{const record=await boardReader.replayRecord(id,Number(sub),c.signal);if(c.n!==routeNr)return;const data=record.replay;setBoardHeading(id,record.overview,true);
- const {frames,result,pauses}=data;const t=new Float64Array(frames.length);for(let i=1;i<t.length;i++)t[i]=Math.max(t[i-1],frames[i][0]-frames[0][0]);const end=t.at(-1);
- const tapTimes=[[],[],[],[]];for(let i=0;i<frames.length;i++)for(let j=0;j<4;j++)if(frames[i][2]&(1<<j))tapTimes[j].push(t[i]);
- const upper=(arr,n)=>{let a=0,b=arr.length;while(a<b){const m=(a+b)>>>1;if(arr[m]<=n)a=m+1;else b=m;}return a-1;};
- box.setAttribute('aria-busy','false');box.innerHTML='<div class="panel detail"><div class="sectionhead"><h2>4レーンの入力記録</h2>'+label(result.rank)+'</div><p><span class="amount">'+scoreNumber(result.score)+'</span> 点　・　Just '+just(result.justPercent)+'</p><div class="lanegrid" aria-label="記録されたレーン入力">'+['1','2','3','4'].map(n=>'<span class="lane">'+n+'</span>').join('')+'</div><div class="transport"><button type="button" class="btn primary" id="play">再生</button><input id="seek" aria-label="再生位置" type="range" min="0" max="'+E(end)+'" step="any" value="0"><span class="clock"><span id="clock">0:00</span> / '+timeCode(end)+'</span></div><p class="quiet">青は押したレーン。記録された譜面時刻で再生します。ここでは楽曲や譜面の演出は再生しません。</p><p class="quiet">'+fmt(tapTimes.reduce((n,a)=>n+a.length,0))+' タップ ・ 一時停止 '+fmt(pauses.length)+' 回</p>'+differenceBlock(record.overviewDifferences,knownBoards.get(id)?.overview)+'</div>';
- const lanes=[...box.querySelectorAll('.lane')],button=$('#play'),seek=$('#seek'),clock=$('#clock');let pos=0,last=0,raf=0,playing=false;
- function draw(){const frame=frames[Math.max(0,upper(t,pos))];for(let j=0;j<4;j++){const arr=tapTimes[j],k=upper(arr,pos);lanes[j].classList.toggle('on',!!(frame[1]&(1<<j))||(k>=0&&pos-arr[k]<65));}seek.value=String(pos);seek.setAttribute('aria-valuetext',timeCode(pos));clock.textContent=timeCode(pos);}
- function stop(){playing=false;cancelAnimationFrame(raf);button.textContent=pos>=end&&end>0?'もう一度再生':'再生';}
- function tick(now){if(!playing||c.n!==routeNr)return;pos=Math.min(end,pos+(now-last));last=now;draw();if(pos>=end)stop();else raf=requestAnimationFrame(tick);}
- button.onclick=()=>{if(playing){stop();return;}if(pos>=end)pos=0;playing=true;button.textContent='一時停止';last=performance.now();draw();raf=requestAnimationFrame(tick);};button.disabled=seek.disabled=end===0;seek.oninput=()=>{pos=Number(seek.value);last=performance.now();draw();};const hidden=()=>{if(document.hidden)stop();};document.addEventListener('visibilitychange',hidden);dispose=()=>{stop();document.removeEventListener('visibilitychange',hidden);};draw();
+ const id=r.id,sub=r.play,board=knownBoards.get(id)?.overview;
+ root.innerHTML=back(scoreBoardPath(id,defaultScoreMode),'スコア一覧')+hero('INPUT REPLAY','入力リプレイ',
+  board?[board.title,board.difficulty].filter(Boolean).join(' ・ '):id)+'<section id="data" class="section"></section>';
+ const box=$('#data');busy(box);
+ try{
+  const record=await boardReader.replayRecord(id,Number(sub),c.signal);if(c.n!==routeNr)return;
+  setBoardHeading(id,record.overview,true);$('.back').setAttribute('href',scoreBoardPath(id,record.replay.judgeVersion));
+  const view=showInputReplay(box,record.replay,{alive:()=>c.n===routeNr});
+  view.overview.innerHTML=(record.revision?sourceBlock(record.source,record.revision):'')+
+    differenceBlock(record.overviewDifferences,knownBoards.get(id)?.overview);
+  dispose=view.dispose;
  }catch(e){if(c.n===routeNr)fail(box,e,()=>replay(c,r));}
+}
+function accountIndicator(user){
+ const a=document.querySelector('#account-link');
+ if(a)a.textContent=user?'アカウント':'ログイン';
+}
+async function account(c,confirmLogout=false){
+ root.innerHTML=hero('ACCOUNT','アカウント','Nyaitter アカウントで Ne:Hub にログインできます。')+'<section id="account-panel" class="section" aria-label="アカウント連携"></section>';
+ const box=$('#account-panel');
+ if(!loginEnabled()){
+  state(box,'アカウント連携を利用できません','この配信先では Nyaitter 認可が設定されていません。');
+  return;
+ }
+ busy(box);
+ try{
+  const user=confirmLogout?null:await readSession(c.signal);
+  if(c.n!==routeNr)return;
+  accountIndicator(user);
+  box.setAttribute('aria-busy','false');
+  box.innerHTML='<div class="panel detail"><h2>'+(user?'ログイン中':'Nyaitter でログイン')+'</h2><p>'+
+   (user?E(user.displayName)+'<br><span class="quiet">このサイトのセッションからログアウトします。Nyaitter との連携は解除されません。</span>':'Nyaitter の認可画面に移動します。Ne:Hub には Nyaitter のパスワードを入力しません。')+
+   '</p><div><button class="btn '+(user?'':'primary')+'" type="button">'+(user?'ログアウト':'Nyaitter でログイン')+'</button></div><p class="live" role="status">'+(confirmLogout&&!user?'ログアウトしました。':'')+'</p></div>';
+  const button=$('button',box),status=$('.live',box);
+  button.onclick=async()=>{
+   button.disabled=true;
+   status.textContent=user?'ログアウト中…':'Nyaitter に接続中…';
+   try{
+    if(user){await logout(c.signal);if(c.n===routeNr)account(c,true);}
+    else {const target=await startLogin(c.signal);if(c.n===routeNr)location.assign(target);}
+   }catch(err){
+    if(c.n!==routeNr||err?.name==='AbortError')return;
+    button.disabled=false;
+    status.textContent=errorText(err).join(' ');
+   }
+  };
+  if(user){
+   const identity=await read(SESSION,{signal:c.signal});
+   if(c.n===routeNr&&identity.user?.id===user.id&&identity.permissions?.reviewCatalog===true)
+    box.querySelector('.detail').insertAdjacentHTML('beforeend','<p><a class="btn" href="#/account/review">審査キュー</a></p>');
+  }
+  if(confirmLogout)button.focus();
+ }catch(err){if(c.n===routeNr)fail(box,err,()=>account(c));}
+}
+function moderation(c){
+ root.innerHTML=back('#/account','アカウント')+hero('REVIEW','公開審査','ファイルと権利を確認したうえで、版ごとに公開または却下します。')+
+  '<section id="review-queue" class="section"></section>';
+ const box=$('#review-queue');
+ const pathFor=(id,rev)=>CATALOG+'/'+seg(id)+'/versions/'+seg(rev);
+ pages(c,{key:'items',box,nextKey:'nextCursor',empty:['審査待ちはありません','新しく提出された作品がここに表示されます。'],
+  fetchAt:cursor=>read(query('/api/hub/review-queue',{cursor}),{signal:c.signal}),
+  row(item){
+   const {id,version,kind}=item;
+   valid(item?.status==='pending'&&itemId(id)&&versionOk(version)&&['map','plugin'].includes(kind));
+   const path=pathFor(id,version);valid(item.reviewUrl===path+'/review'&&item.downloadUrl===path+'/file');
+   const link='#/'+(kind==='plugin'?'plugins':'maps')+'/item/'+seg(id)+'/v/'+seg(version);
+   return '<article class="panel detail" data-review-card><h2><a href="'+E(link)+'">'+E(item.title)+'</a></h2>'+
+    '<p class="quiet">'+E(item.author)+' ・ 版 '+E(version)+' ・ '+E(item.format)+'</p>'+
+    '<p>'+E(item.description)+'</p><p>配布条件：'+E(item.license)+'</p>'+
+    '<a class="btn" download href="'+E(apiTarget(path+'/file').url)+'">審査用ファイルを保存</a>'+
+    '<form class="formgrid" data-review-action="'+E(path)+'/review">'+
+    '<label class="check span"><input type="checkbox" name="distribution">配布権を確認した</label>'+
+    '<label class="check span"><input type="checkbox" name="content">同梱ファイルと内容を確認した</label>'+
+    '<label class="field span">審査メモ<textarea name="notes" maxlength="500" rows="2" required></textarea></label>'+
+    '<div class="span"><button type="submit" class="btn primary" value="publish">この版を公開</button> '+
+    '<button type="submit" class="btn" value="reject">この版を却下</button></div>'+
+    '<p class="live span" role="status"></p></form></article>';
+  },
+ });
+ box.addEventListener('submit',async e=>{
+  const f=e.target.closest('form[data-review-action]');if(!f)return;e.preventDefault();
+  const decision=e.submitter?.value,status=$('.live',f);
+  if(!['publish','reject'].includes(decision)||f.getAttribute('aria-busy')==='true'||!f.reportValidity())return;
+  const notes=f.elements.notes.value.trim(),distributionReviewed=f.elements.distribution.checked,contentReviewed=f.elements.content.checked;
+  if(!notes||decision==='publish'&&(!distributionReviewed||!contentReviewed)){
+   status.textContent=notes?'配布権と同梱内容の両方を確認してください。':'審査メモを入力してください。';return;}
+  const own=[...f.elements];f.setAttribute('aria-busy','true');own.forEach(x=>x.disabled=true);
+  try{
+   const {item}=await read(f.dataset.reviewAction,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+    decision,notes,distributionReviewed,contentReviewed}),signal:c.signal});
+   if(c.n!==routeNr)return;
+   valid(item?.status===(decision==='publish'?'published':'rejected'));
+   status.textContent=decision==='publish'?'この版を公開しました。':'この版を却下しました。';
+   for(const x of own)x.hidden=true;status.tabIndex=-1;status.focus();
+  }catch(err){if(c.n!==routeNr)return;status.textContent=errorText(err).join(' ');own.forEach(x=>x.disabled=false);}
+  finally{if(c.n===routeNr)f.removeAttribute('aria-busy');}
+ });
 }
 function render(first=false){
  if(location.hash==='#main'){main.focus();return;}const r=route(location.hash),c=start();document.title=tabTitle(r.tab)+' | Ne:Hub';
  document.querySelectorAll('[data-tab]').forEach(a=>{if(a.dataset.tab===r.tab)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});
- const fn={boards,entries,catalog,item,upload,replay}[r.page];if(fn)fn(c,r);else{root.innerHTML=back('#/scores','Ne:Hub トップ')+hero('NOT FOUND','ページが見つかりません','リンクを確認してください。');}
+ const fn={boards,entries,catalog,item,upload,replay,account,moderation}[r.page];if(fn){if(r.page==='account')account(c);else fn(c,r);}else{root.innerHTML=back('#/scores','Ne:Hub トップ')+hero('NOT FOUND','ページが見つかりません','リンクを確認してください。');}
  if(!first){main.focus({preventScroll:true});window.scrollTo(0,0);}
 }
 window.addEventListener('hashchange',()=>render());render(true);
+// The fixed OAuth callback returns to / without any token or redirect query.
+// Re-read authoritative API session on that fresh page or bfcache restoration.
+function checkReturnedSession(){
+ if(loginEnabled()&&!location.hash)readSession().then(accountIndicator).catch(()=>{});
+}
+checkReturnedSession();
+window.addEventListener('pageshow',e=>{if(e.persisted)checkReturnedSession();});
 

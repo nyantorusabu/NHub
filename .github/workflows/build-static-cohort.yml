@@ -1,0 +1,47 @@
+name: Prepare immutable self-host release
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  assemble:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - id: pin
+        run: |
+          test "$(jq -r .repository nelaser-source.json)" = nyantorusabu/NLaser
+          g=$(jq -er '.commit | select(test("^[a-f0-9]{40}$"))' nelaser-source.json)
+          echo "game=$g" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: nyantorusabu/NLaser
+          ref: ${{ steps.pin.outputs.game }}
+          path: ne-laser-src
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.93.0
+        with: {targets: wasm32-unknown-unknown}
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - name: Build read-only default, not ranked-ready or published
+        env:
+          G: ${{ steps.pin.outputs.game }}
+          NE_NYAITTER_CONSENT_BASE: https://nyaitter.jp/
+        run: |
+          test "$(git -C ne-laser-src rev-parse HEAD)" = "$G"
+          (cd ne-laser-src && sh tools/fetch-original.sh "$RUNNER_TEMP/project.json" && RELASER_REFERENCE="$RUNNER_TEMP/project.json" sh build.sh)
+          node --test tools/*.test.mjs
+          node tools/assemble-ne-pages.mjs web ne-laser-src/web-dist "$RUNNER_TEMP/input" "$GITHUB_SHA" "$G"
+          node tools/ne-pages-smoke.mjs "$RUNNER_TEMP/input"
+          node tools/ne-static-cohort.mjs seal "$RUNNER_TEMP/input" "$RUNNER_TEMP/edition" | tee "$RUNNER_TEMP/COHORT"
+          node tools/ne-static-cohort.mjs audit "$RUNNER_TEMP/edition" "$(cat "$RUNNER_TEMP/COHORT")"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ne-immutable-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/edition/
+            ${{ runner.temp }}/COHORT

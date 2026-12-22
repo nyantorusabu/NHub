@@ -1,3 +1,4 @@
+import {gameWasmDigest} from './pages-game-wasm.mjs';
 import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,readFile,writeFile,symlink,rm} from 'node:fs/promises';
 import {promisify} from 'node:util';
@@ -23,7 +24,7 @@ test('clean static inputs produce a new, exact tree with only the new root CNAME
  assert.equal(await readFile(join(f.out,'CNAME'),'utf8'),'game.nyaitter.jp\n');
  assert.equal(await readFile(join(f.out,'index.html'),'utf8'),'index.html');
  assert.equal(await readFile(join(f.out,'play/013/app.mjs'),'utf8'),'app.mjs');
- assert.deepEqual(JSON.parse(await readFile(join(f.out,'ne-build.json'),'utf8')),{commit:sha,hub:'/',game:'/play/013/'});
+ assert.deepEqual(JSON.parse(await readFile(join(f.out,'ne-build.json'),'utf8')),{commit:sha,hub:'/',game:'/play/013/',gameWasmSha256:gameWasmDigest(Uint8Array.from([0,97,115,109,1,0,0,0]))});
  await assert.rejects(run(process.execPath,[assembler,f.hub,f.game,f.out,sha]),/EEXIST/);
 });
 test('publish excludes worker files and symlinked provenance',async t=>{

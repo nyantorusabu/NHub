@@ -1,6 +1,6 @@
 import {apiTarget} from './api-origin.mjs';
 import {validRankedChartId} from './score-submission.mjs';
-import {validateReplay} from './replay.mjs';
+import {validateReplay,REPLAY_JUDGE_VERSION,NOTE_REPLAY_JUDGE_VERSION} from './replay.mjs';
 
 export const SCOREBOARDS='/api/v1/scoreboards';
 export const boardPageSize=20;
@@ -8,7 +8,7 @@ export class BoardError extends Error{constructor(status,code){super(code);this.
 const idOkay=id=>Number.isSafeInteger(id)&&id>0;
 const idxOk=(n,min,max)=>Number.isSafeInteger(n)&&n>=min&&n<=max;
 const urlFor=id=>SCOREBOARDS+'/'+encodeURIComponent(id)+'/entries';
-const pageQuery=offset=>'?limit='+boardPageSize+'&offset='+offset;
+const pageQuery=(offset,note=false)=>'?limit='+boardPageSize+'&offset='+offset+(note?'&judge=note':'');
 async function get(path,signal,send){
  const {url,credentials,mode}=apiTarget(path);
  const r=await send(url,{credentials,mode,redirect:'error',cache:'no-store',signal,headers:{Accept:'application/json'}});
@@ -27,8 +27,11 @@ export function createScoreboardClient(send=globalThis.fetch){
    check(pageValid(p,p?.scoreboards,offset)&&p.scoreboards.every(b=>validRankedChartId(b?.rankedChartId)&&typeof b.title==='string'&&typeof b.difficulty==='string'));
    return p;
   },
-  async entries(id,offset=0,signal){
-   check(validRankedChartId(id)&&idxOk(offset,0,999999));const p=await get(urlFor(id)+pageQuery(offset),signal,send);
+  async entries(id,offset=0,signal,judge=REPLAY_JUDGE_VERSION){
+   check(validRankedChartId(id)&&idxOk(offset,0,999999)&&[REPLAY_JUDGE_VERSION,NOTE_REPLAY_JUDGE_VERSION].includes(judge));
+   const p=await get(urlFor(id)+pageQuery(offset,judge===NOTE_REPLAY_JUDGE_VERSION),signal,send);
+   check(judge===REPLAY_JUDGE_VERSION?p?.replayJudgeVersion!==NOTE_REPLAY_JUDGE_VERSION:p?.replayJudgeVersion===NOTE_REPLAY_JUDGE_VERSION);
+   check(!p?.entries||p.entries.every(row=>(row.replayJudgeVersion??REPLAY_JUDGE_VERSION)===judge));
    check(pageValid(p,p?.entries,offset)&&p.entries.every((r,i)=>r?.rankedChartId===id&&r.position===offset+i+1&&idOkay(r.submissionId)&&
     idxOk(r.score,0,1000000)&&['F','C','B','A','S','SS','EX','AJ'].includes(r.rank)&&
     Number.isFinite(r.justPercent)&&r.justPercent>=0&&r.justPercent<=100&&Array.isArray(r.counts)&&r.counts.length===3&&r.counts.every(n=>idxOk(n,0,16777216))));
@@ -37,7 +40,7 @@ export function createScoreboardClient(send=globalThis.fetch){
   async replayRecord(id,submissionId,signal){
    check(validRankedChartId(id)&&idOkay(submissionId));
    const p=await get(urlFor(id)+'/'+submissionId+'/replay',signal,send);
-   check(p?.rankedChartId===id&&p.submissionId===submissionId&&validateReplay(p.replay));
+   check(p?.rankedChartId===id&&p.submissionId===submissionId&&validateReplay(p.replay)&&(p.replayJudgeVersion??REPLAY_JUDGE_VERSION)===p.replay.judgeVersion);
    return p;
   },
   async replay(id,submissionId,signal){return (await client.replayRecord(id,submissionId,signal)).replay;}
