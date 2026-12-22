@@ -24,7 +24,9 @@ export function unpackSfx(bytes){
 let bootBank;
 export function preloadSfxBank(fetcher=globalThis.fetch){
  if(!bootBank)bootBank=(async()=>{
-  return unpackSfx((await gameMedia(fetcher)).effects);
+  // Exact SFX fallback is independent of an unavailable/corrupt song payload.
+  const fallback=()=>Uint8Array.from(atob('__NE_BOOT_SFX_PACK__'),c=>c.charCodeAt(0)).buffer;
+  return unpackSfx(await gameMedia().then(bank=>bank.effects).catch(fallback));
  })().catch(error=>{bootBank=null;throw error});
  return bootBank;
 }

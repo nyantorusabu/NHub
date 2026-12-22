@@ -10,8 +10,12 @@ const tmp=await mkdtemp(join(resolve(temp),'ne-static-')),input=join(tmp,'input'
 await mkdir(game,{recursive:true});await cp('playtest/hub',input,{recursive:true});await cp('playtest/game',game,{recursive:true});
 const media=await readFile(recording),sfx=await readFile(join(game,'game-sfx/bank.rsf'));
 assert.equal(sha(media),'065b942569596ee03fe02d1bc133457fb973dd8111e82c8afd7dec5defe4e537');assert.equal(media.length,521143);assert.equal(sfx.length,48734);
+const sfxModule=join(game,'sfx.mjs'),sfxSource=await readFile(sfxModule,'utf8');
+assert.equal(sfxSource.split('__NE_BOOT_SFX_PACK__').length,2);
+await writeFile(sfxModule,sfxSource.replace('__NE_BOOT_SFX_PACK__',sfx.toString('base64')));
 const header=Buffer.alloc(12);header.write('NEM1');header.writeUInt32BE(sfx.length,4);header.writeUInt32BE(media.length,8);
-await writeFile(join(game,'game-sfx/game-media.rsb'),Buffer.concat([header,sfx,media]));await unlink(join(game,'game-sfx/bank.rsf'));
+const docPath=join(game,'index.html'),doc=await readFile(docPath,'utf8');assert.equal(doc.split('__NE_EMBEDDED_GAME_BANK__').length,2);
+await writeFile(docPath,doc.replace('__NE_EMBEDDED_GAME_BANK__',Buffer.concat([header,sfx,media]).toString('base64')));await unlink(join(game,'game-sfx/bank.rsf'));
 const wasm=await readFile(join(game,'rustlaser.wasm'));assert(WebAssembly.validate(wasm));const gameWasmSha256=sha(wasm);assert.equal(gameWasmSha256,'c444148ead947ad25ffe60594a62468831465e5b4eff1d8fefc66bbaa026efcc');
 const rows=JSON.parse(await readFile(join(game,'api/original-catalogue')));assert.equal(rows.length,29);assert.equal(new Set(rows.map(x=>x.title)).size,19);
 const toggles=await readFile(join(game,'ranked-score-settings.mjs'),'utf8');assert(toggles.includes('publicPlaytest=true')&&toggles.includes('rankedScoresEnabled=false')&&toggles.includes('hubCatalogUploadEnabled=false'));assert((await readFile(join(input,'nyaitter-consent.mjs'),'utf8')).includes('CONSENT_BASE = null'));

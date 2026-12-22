@@ -21,7 +21,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Build and validate the playtest (no application or user credentials)
+      - run: node --test tools/playtest/game-media.test.mjs
+      - name: Build and validate the development game (no application or user credentials)
         run: |
           set -eu
           curl --proto '=https' --location --fail --silent --show-error --retry 3 --max-time 35 'https://assets.scratch.mit.edu/internalapi/asset/67995dbfb69181574ff3219b5dbc8d29.mp3/get/' -o "$RUNNER_TEMP/music.bin"
@@ -37,6 +38,16 @@ jobs:
         run: |
           node tools/playtest/build.mjs "$RUNNER_TEMP/music.bin" "$RUNNER_TEMP/prior" abace52211b0b9e36b3251c4aef4f941797e1341 "$RUNNER_TEMP"
           cp -a "$RUNNER_TEMP/prior/ne-releases/." "$RUNNER_TEMP/site/ne-releases/"
+      - name: Retain the prior editable edition
+        uses: actions/checkout@v4
+        with:
+          ref: 39c41a39c16a0cf7b22f8827b86204fc33678e7b
+          path: previous-editable
+          persist-credentials: false
+      - working-directory: previous-editable
+        run: |
+          node tools/playtest/build.mjs "$RUNNER_TEMP/music.bin" "$RUNNER_TEMP/editable" 39c41a39c16a0cf7b22f8827b86204fc33678e7b "$RUNNER_TEMP"
+          cp -a "$RUNNER_TEMP/editable/ne-releases/." "$RUNNER_TEMP/site/ne-releases/"
       - uses: actions/upload-pages-artifact@v3
         with:
           path: ${{ runner.temp }}/site
