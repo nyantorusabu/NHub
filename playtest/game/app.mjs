@@ -1,0 +1,2644 @@
+import {ndntLaunchIntent} from './ndnt-launch.mjs';
+import {rankSourceLabel} from './rank-source.mjs';
+import {createSongRecordingProofResolver,pickerSongMapKey,projectSongAudioGroups,resolvedSongRecordingDigests,validatedSongRecordingBlob,verifiedSongRecordingDigest} from './song-audio-grouping.mjs';
+import {relayMapPage} from './map-relay.mjs';
+import {relayRevision,verifyRelayRevision,relayMapSong} from './map-release-proof.mjs';
+import {beginMapScore,exactScoreRevision,rankReleaseSelection} from './map-score-submission.mjs';
+import {mountResultBoard} from './scoreboard-result.mjs';
+import {stylePreferences,UI_STYLES} from './style-preferences.mjs';
+import {playRecordKey,readPlayRecord,recordCompletedPlay} from './play-records.mjs';
+import {applyReplayInputs,NOTE_REPLAY_JUDGE_VERSION,createReplayPlayer,createReplayRecorder,loadReplayJudger,replayCanSubmitScore,replayChartDigest,replayJudgementSummary,replayReachedResult,replayResultsMatch,replayTouchTargetsFit} from './replay.mjs';
+import {listReplayHistory,readReplay,readReplayRetention,replayHistoryItem,storeReplay,trimReplays,writeReplayRetention} from './replay-library.mjs';
+import {nextPickerSortType,comparePickerSort,pickerSongRows,pickerDifficultyRows,pickerAllMapRows,packageKey,UNPACKAGED} from './picker-stage.mjs';
+import {createTitleMusic} from './title-music.mjs';
+import {createMenuPreview} from './menu-preview.mjs';
+import {audioPreferences,sfxTiming} from './audio-preferences.mjs';
+import {bindSfxControls,createSfxBus,createNoteCues,createResumeCues,preloadSfxBank} from './sfx.mjs';
+import {approvedAudio,isScratchSoundAsset} from './original-audio.mjs';
+import {drawStageText,importedGlyphsFrom,setImportedGlyphs,loadGlyphAssets} from './glyph-stage.mjs';
+import {studioProject} from './studio.mjs';
+import originalIndex,* as originalCatalogue from './original-index.mjs';
+import {cataloguePlan,prepareCatalogue,preparePackAudio,preparePackageAudio,packagedRecordingKey,studioGlyphPlan,prepareStudioGlyphs,titleRecording} from './prepared-assets.mjs';
+import {catalogueDownloadKey,readDownloaded,rememberDownloaded} from './download-cache.mjs';
+import {demo,groupSongs,parseProject,projectText,readRustLaserMap,readScratchAudio,readScratchGlyph,readNativeModMember} from './charts.mjs';
+import {readPacks,savePack,saveEditorPack,readPackArchive,readPackRecording,readPackGlyphs,readSongAudio,saveSongAudio,removeSongAudio,deleteBeatmapPacks,isImportedPackId,trackPackId,packTrackIdentity} from './pack-library.mjs';
+import {chartCamera} from './camera-events.mjs';
+import {compileGuides,createGuideTrack} from './chart-guides.mjs';
+import {chartColors} from './color-events.mjs';
+import {drawResultStage,resultMotion} from './result-stage.mjs';
+import {loadOriginalArt} from './original-art.mjs';
+import {playbackTimeMs,playEntryOpacity,LEAD_IN_BEATS,bpmAtBeat,resumeCountInPlan,firstNoteCountPlan,initialCountSchedule,firstCountDigit,skipIntroStart,tempoBeatSpanMs,presentedContextTime} from './playback-clock.mjs';
+import {PRACTICE_FADE_MS,PRACTICE_LABELS,cyclePracticeMode,normalizeSkipIntroSeconds,practiceFadeAlpha,practiceFailure,practiceRestartTargetMs,readPracticeMode,readSkipIntroMs,writePracticeMode,writeSkipIntroMs} from './practice-mode.mjs';
+import {cameraProjection, laneX, noteEdges, authoredNoteDepth, DEFAULT_SCROLL, normalizeScrollSpeed, LANE_START, LANE_END, drawPlayHud, formatScore, judgmentLife, playHudColor, drawPlaybackProgress, drawTimingErrorBar, formatTimingErrorMs, addPlaybackJudgment, progressHover, readTimingBarPreference, writeTimingBarPreference, addTimingTick, visitAuthoredNote, visitAuthoredLink, compileDrawableLinks, visitDrawableLinks, paintNotePen, touchLayoutBoundaries, normalizeTouchLayout, touchContactMask, sampleTouchRearm} from './playfield.mjs';
+import {MAX_EXACT_TOUCH_IDS,coveredProjectedLinks,pickProjectedNote,touchCanvasPoint} from './note-touch.mjs';
+import {drawPauseButton,hitPauseButton,pauseButtonLayout,drawPauseStage,drawResumeCountIn,pauseStageLayout,pauseOptionAt,PAUSE_OPTIONS,countInState} from './pause-stage.mjs';
+import {formatJustPercent,roundJustPercent,createJustPercentTracker,JUST_PERCENT_MISS_MS,readJustDisplayPreference,writeJustDisplayPreference} from './just-percent.mjs';
+import {createNyaitterAccountClient,consumeNyaitterLinkOutcome} from './nyaitter-account.mjs';
+
+const builtInPlan=cataloguePlan(originalIndex,approvedAudio);
+export const bootAssetCount=6+builtInPlan.total;
+
+import {previewRecordingFor,previewRecordingAt} from './private-site-recordings.mjs';
+export async function mountGame({modFrames,onBootStep,replayExporter,scoreboards,hubPublication,privateSitePreview=false,publicPlaytest=false}={}) {
+const previewLocal=(privateSitePreview||publicPlaytest)?asset=>{
+ const r=previewRecordingFor(asset);
+ return r&&(!publicPlaytest||r.slot==='shining-star')&&{size:r.size,sha:r.sha,url:new URL('.'+previewRecordingAt(r),import.meta.url)};
+}:null;
+if(previewLocal)for(const credit of document.querySelectorAll('[data-preview-track]'))
+ if(previewLocal(credit.dataset.previewTrack)&&originalIndex.some(row=>row.audioAsset===credit.dataset.previewTrack))credit.hidden=false;
+const modLayer=modFrames===undefined?null:(await import('./play-mod-layer.mjs')).createPlayModLayer(modFrames);
+const el=id=>document.getElementById(id);
+const canvas=el('canvas'), fieldElement=el('game-field'), ctx=canvas.getContext('2d',{alpha:false});
+let beginPickerEntry;
+if(el('picker-canvas')?.getContext&&globalThis.MutationObserver){
+ const {mountPickerStage}=await import('./picker-stage.mjs');
+ beginPickerEntry=mountPickerStage(el('song-picker'),el('picker-canvas'),()=>wasm);
+}
+let beginTitleExit, initTitleStage;
+if(el('title-canvas')?.getContext&&globalThis.MutationObserver){
+ const {mountTitleStage}=await import('./title-stage.mjs');
+ initTitleStage=wasm=>mountTitleStage(el('title-canvas').parentElement,el('title-canvas'),wasm,titleMusic.frame);
+}
+if(el('settings-canvas')?.getContext&&globalThis.MutationObserver){
+ const {mountSettingsStage}=await import('./settings-stage.mjs');
+ mountSettingsStage(el('settings'),el('settings-canvas'),()=>wasm,{getProfileSources});
+}
+const accountClient=createNyaitterAccountClient();
+const {mountAccountSettings}=await import('./account-stage.mjs');
+const {mountCloudSettings}=await import('./cloud-settings.mjs');
+const accountPanel=el('settings-account-panel');
+const settingsCloud=mountCloudSettings({root:accountPanel,client:accountClient});
+const accountSettings=mountAccountSettings(accountPanel,accountClient,settingsCloud);
+const pads=[...document.querySelectorAll('[data-lane]')];
+const keys=['KeyD','KeyF','KeyJ','KeyK'];
+const allowedKey=code=>typeof code==='string'&&/^(?:Key[A-Z]|Digit[0-9]|Arrow(?:Left|Up|Right|Down)|Space)$/.test(code);
+const shortKey=code=>({ArrowLeft:'←',ArrowUp:'↑',ArrowRight:'→',ArrowDown:'↓',Space:'SPACE'}[code]??code.slice(-1));
+try{
+ const saved=JSON.parse(globalThis.localStorage?.getItem('rustlaser-lane-keys')??'null');
+ if(Array.isArray(saved)&&saved.length===4&&new Set(saved).size===4&&saved.every(allowedKey))keys.splice(0,4,...saved);
+}catch{}
+const labels=keys.map(shortKey);
+const stop=el('stop'), pauseStatus=el('pause-status'), settings=el('settings'), start=el('start'), status=el('status'), pickTitle=el('pick-title'), pickList=el('pick-list');
+const practice=demo();
+const pickerSort={all:{type:'ID',order:'min'},songs:{type:'ID',order:'min'},difficulty:{type:'ID',order:'min'}};
+const pickerSortType=el('picker-sort-type'),pickerSortOrder=el('picker-sort-order');
+const pickerFilter=el('picker-filter'),filterDialog=el('picker-filter-dialog'),filterOptions=el('picker-filter-options');
+const allFilter=new Set();
+let allOpen=false,allKey=null,allScroll=0,allGroup=null,allChoice=null;
+let listingProofRefresh=null,renderedAllRows=new Map(),groupedChoices=new Map();
+const allPointers=new Set();
+pickList.addEventListener('pointerdown',event=>allPointers.add(event.pointerId));
+for(const type of ['pointerup','pointercancel'])globalThis.addEventListener?.(type,event=>{
+ if(allPointers.delete(event.pointerId))refreshAllRecordingGroups();
+});
+function rememberAll(){
+ allScroll=pickList.scrollTop;
+ const button=document.activeElement,key=button?.dataset?.mapKey;
+ if(key&&!renderedAllRows.get(button)?.choices.some(row=>row.key===allKey))allKey=key;
+}
+function restorePickerLaunch(launch){
+  if(allOpen&&allGroup)restoreAllSelection(null);
+  else if(allOpen&&launch.origin==='songs')showAll(null);
+  else if(launch.origin==='songs')showSongs(launch.song,launch.entry,null);
+  else showDifficulties(launch.song,launch.entry,false);
+}
+const fieldDefaults={accent:'#f4e28b',field:'#16132a'};
+let audio, musicGain, activeSource, activeBuffer, audioOrigin=0, audioStartMs=0, activeSkipMs=0, wasm, chart, camera, colors, guides, records, drawOrder, zValues, drawableLinks, endTime, animation=0, phase='idle', mask=0, inputOffset=0, lastHUD='', drawnTime=0, songs=[], selectedSong=null, browsing=null, importRequest=0, startGeneration=0;
+let pausedInfo=null, pauseGeneration=0, currentPlay=null, pauseFocus=0, pauseButtonHover=false;
+let practiceFade=null, skipIntroMs=0, practiceMode='off';
+try{skipIntroMs=readSkipIntroMs(globalThis.localStorage);}catch{}
+try{practiceMode=readPracticeMode(globalThis.localStorage);}catch{}
+let lastTimingError=null, timingTicks=[];
+const justTracker=createJustPercentTracker(JUST_PERCENT_MISS_MS);
+let justDisplayEnabled=false, timingBarEnabled=false,initialCountEnabled=false,initialDisplay=null;
+const countSetting='nelaser-initial-four-count',countOutput=el('play-start-count');
+try{initialCountEnabled=globalThis.localStorage?.getItem(countSetting)==='1';}catch{}
+try{justDisplayEnabled=readJustDisplayPreference(globalThis.localStorage);}catch{}
+try{timingBarEnabled=readTimingBarPreference(globalThis.localStorage);}catch{}
+// The finish URL is only a navigation hint; the account screen always reads
+// the private session endpoint for the actual link state.
+let accountOutcome=null;
+try{accountOutcome=consumeNyaitterLinkOutcome();}catch{}
+const fingers=new Map(), held=new Set(), fieldPointers=new Map(), exactPresses=new Set();
+let noteTouchView=null;
+let touchCounts=[0,0,0,0],touchInterrupted=0;
+let beatmapImport=null,tapEnabled=true,tapLayout='fixed';
+
+try{
+ tapEnabled=globalThis.localStorage?.getItem('rustlaser-touch-enabled')!=='0';
+ const saved=globalThis.localStorage?.getItem('rustlaser-touch-layout');
+ tapLayout=normalizeTouchLayout(saved);
+ if(saved==='dynamic')globalThis.localStorage?.setItem('rustlaser-touch-layout',tapLayout);
+}catch{}
+const packs=new Map(),sessionPacks=new Map();
+let preparedCatalogue={charts:new Map(),audio:new Map()};
+let selectionGeneration=0, pendingPickerLaunch=null, playEntryEpoch=null;
+let chartEditor=null,editorOpening=null,editMode=false;
+const pickerEdit=el('picker-edit'),pickerPractice=el('picker-practice'),pickerSkipIntro=el('picker-skip-intro');
+let activePack=null, screenMode='native', scrollSpeed=4;
+let settingsOrigin=null, pendingRebind=-1, selectedTrack=null, trackDecode=null;
+const songAudio=new Map(), unreadableAudio=new WeakSet();
+const recordingProofs=new WeakMap(),importProofResolver=createSongRecordingProofResolver();
+function recordingProofState(owner,id){
+ if(!owner)return null;
+ if(!recordingProofs.has(owner))recordingProofs.set(owner,new Map());
+ const tracks=recordingProofs.get(owner);
+ if(!tracks.has(id))tracks.set(id,{token:null,epoch:0});
+ return tracks.get(id);
+}
+function invalidateRecordingProof(track){
+ const proof=recordingProofState(packs.get(track.packId),track.id);
+ if(proof){proof.token=null;++proof.epoch;}
+ refreshAllRecordingGroups();
+}
+function publishRecordingProof(owner,track,epoch,digest){
+ const state=recordingProofState(owner,track.id);
+ if(packs.get(track.packId)!==owner||state.epoch!==epoch||(state.digest===digest&&state.token))return;
+ const token=verifiedSongRecordingDigest(digest);
+ if(!token)return;
+ state.digest=digest;state.token=token;
+ refreshAllRecordingGroups();
+}
+function rememberImportedRecordings(pack,validated,{freshLocal}){
+ const evidence=new Map(),owners=new Map();
+ for(const [index,song] of pack.songs.entries()){
+  const track=trackFor(song,pack.id,index);
+  if(!track||songAudio.get(track.id)||(!freshLocal&&!songAudio.has(track.id)))continue;
+  const file=validated.get(track.packaged?packagedRecordingKey(track.packaged):track.embedded??track.remote);
+  const token=validatedSongRecordingBlob(file);
+  if(!token)continue;
+  const proof=recordingProofState(pack,track.id);
+  evidence.set(track.id,token);owners.set(track.id,{track,epoch:proof.epoch});
+ }
+ if(!evidence.size)return;
+ // Only bytes already decoded by the normal import. Never open an archive,
+ // query IndexedDB or fetch a recording for the sake of an ALL list.
+ void importProofResolver.resolve(evidence).then(receipt=>{
+  for(const [id,digest] of resolvedSongRecordingDigests(evidence,receipt)){
+   const owner=owners.get(id);
+   publishRecordingProof(pack,owner.track,owner.epoch,digest);
+  }
+ },()=>{});
+}
+const menuPreview=createMenuPreview({
+ engine:()=>wasm,audio:()=>audio,volume:()=>audioPreferences.get('music'),
+ settings:()=>phase==='settings',decode:decodeTrack,discard:discardTrackDecode,
+});
+try {
+ const saved=globalThis.localStorage?.getItem('rustlaser-screen-mode');
+ if(saved==='scratch')screenMode='scratch';
+ // The retired stretched choice now opens in Full, without stretching.
+ else if(saved==='full')globalThis.localStorage?.setItem('rustlaser-screen-mode','native');
+}catch{}
+document.body.dataset.screenMode=screenMode;
+for(const radio of document.querySelectorAll('input[name="screen-mode"]')){
+ if(!radio.value)continue;
+ radio.checked=radio.value===screenMode;
+ radio.addEventListener('change',()=>{
+  if(!radio.checked||!['scratch','native'].includes(radio.value))return;
+  screenMode=radio.value;document.body.dataset.screenMode=screenMode;
+  try {globalThis.localStorage?.setItem('rustlaser-screen-mode',screenMode);}catch{}
+  resize();
+ });
+}
+let resultSummary=null,resultEpoch=0,resultBackdrop=0,playerEpoch=0,recordingPlay=null,recordingFallback=null;
+let recordAttempt=null,completedReplay=null,replayJob=null,replayView=null,replayExportJob=null,replayNotice='',historyLoad=0;
+const replayButton=el('result-replay'),downloadButton=el('result-download');
+const rankedArchivalDigests=new WeakMap();
+const resultScores=mountResultBoard(el('results'),scoreboards,{
+ watch:async(shared,board)=>{
+  if(!completedReplay||!exactScoreRevision(shared.revision,board.revision))throw Error('記録された版のリプレイを再生できません。');
+  return startReplay({replay:shared.replay,locator:completedReplay.locator},{publishedRevision:shared.revision});
+ },
+ returnFocus:error=>replayMessage(error.message),
+ onVisualChange:()=>{if(phase==='ended')draw(drawnTime);},
+ canInteract:()=>phase==='ended'&&!replayJob&&!replayExportJob,
+});
+
+let chartEndMs=0, progressPointer=null, backColor=null, touchDividers=[.25,.5,.75], noteCues, effectsBus;
+const playbackJudgments=[];
+const resumeCues=createResumeCues();
+const canvasPoint=e=>{
+  const rect=canvas.getBoundingClientRect();
+  const ratio=rect.width>0&&rect.height>0?canvas.width/rect.width:1;
+  return {x:(e.clientX-rect.left)*ratio,y:(e.clientY-rect.top)*(rect.height>0?canvas.height/rect.height:1),ratio};
+};
+const pauseButtonAt=(x,y,ratio)=>hitPauseButton(x,y,pauseButtonLayout(canvas.width,canvas.height,screenMode,{pixelRatio:ratio}));
+const pauseOptionFromPoint=(x,y)=>pauseOptionAt(pauseStageLayout(canvas.width,canvas.height,screenMode),x,y);
+canvas.addEventListener('pointermove',e=>{
+  const {x,y,ratio}=canvasPoint(e);
+  if(phase==='playing'){
+    const over=pauseButtonAt(x,y,ratio);
+    if(e.pointerType==='mouse'){
+      progressPointer=over?null:progressHover(e.clientX,e.clientY,canvas.getBoundingClientRect(),screenMode);
+      if(over!==pauseButtonHover){pauseButtonHover=over;canvas.style.cursor=over?'pointer':'';}
+    }
+  } else if(phase==='paused'&&pausedInfo&&!pausedInfo.resuming&&e.pointerType!=='touch'){
+    const id=pauseOptionFromPoint(x,y);
+    const index=id?PAUSE_OPTIONS.findIndex(option=>option.id===id):-1;
+    if(index>=0&&index!==pauseFocus){pauseFocus=index;updatePauseStatus();draw(pausedInfo.t);}
+    canvas.style.cursor=index>=0?'pointer':'';
+  }
+});
+canvas.addEventListener('pointerleave',()=>{progressPointer=null;if(pauseButtonHover){pauseButtonHover=false;canvas.style.cursor='';}if(phase==='paused')canvas.style.cursor='';});
+canvas.addEventListener('pointercancel',()=>{progressPointer=null;});
+// The Pause button and the PAUSED menu live on the game Canvas: hit-test the
+// same layout that draws them, before the field's touch-lane handler runs.
+canvas.addEventListener('pointerdown',e=>{
+  if(e.pointerType==='mouse'&&e.button!==0)return;
+  const {x,y,ratio}=canvasPoint(e);
+  if(phase==='playing'){
+    if(pauseButtonAt(x,y,ratio)){e.preventDefault();e.stopPropagation();pausePlay();}
+  } else if(phase==='paused'&&pausedInfo&&!pausedInfo.resuming){
+    const id=pauseOptionFromPoint(x,y);
+    if(id){e.preventDefault();e.stopPropagation();activatePauseOption(id);}
+  }
+});
+let pressed=0, effects=[];
+let hud={combo:0,points:0,miss:0,far:0};
+const change=(t)=>{status.textContent=phase==='settings'?'':t;el('settings-status').textContent=phase==='settings'?t:'';};
+const setPhase=(p)=>{phase=p;document.body.dataset.phase=p;if(p==='title')menuPreview.stop();else menuPreview.wake();};
+stop.addEventListener('click',leavePlay);
+stop.addEventListener('pointerenter',()=>{progressPointer=null;});
+el('result-back').addEventListener('click',leaveResult);
+replayButton.addEventListener('click',event=>{event.stopPropagation();void requestReplay(completedReplay);});
+downloadButton.addEventListener('click',event=>{event.stopPropagation();void requestReplay(completedReplay,true);});
+document.addEventListener('keydown',e=>{
+  if(e.defaultPrevented||e.code!=='Escape'||phase==='editor'||filterDialog.open||resultScores?.open)return;
+  if(phase==='settings'){if(pendingRebind>=0)cancelRebind();else closeSettings();return;}
+  if(phase==='nyaddon'){beatmapImport?.back();return;}
+  if(pendingPickerLaunch&&phase===pendingPickerLaunch.origin){
+   const launch=pendingPickerLaunch;clearPickerLoading();
+   restorePickerLaunch(launch);return;
+  }
+  if((phase==='difficulty'||phase==='songs')&&!e.repeat)pickerBack();
+  else if(phase==='replay'){if(!e.repeat)cancelReplay();}
+  else if(phase==='ended')leaveResult();
+  else if(phase==='playing'&&!e.repeat)pausePlay();
+  else if(phase==='paused'&&!e.repeat){if(pausedInfo?.resuming)cancelResume();else resumePlay();}
+  else if(phase==='starting')leavePlay();
+});
+document.addEventListener('keydown',e=>{
+  if(e.defaultPrevented||phase!=='paused'||!pausedInfo||pausedInfo.resuming||e.ctrlKey||e.altKey||e.metaKey)return;
+  if(e.code==='ArrowUp'||e.code==='KeyW'){
+    e.preventDefault();pauseFocus=(pauseFocus+PAUSE_OPTIONS.length-1)%PAUSE_OPTIONS.length;
+    updatePauseStatus();draw(pausedInfo.t);
+  } else if(e.code==='ArrowDown'||e.code==='KeyS'){
+    e.preventDefault();pauseFocus=(pauseFocus+1)%PAUSE_OPTIONS.length;
+    updatePauseStatus();draw(pausedInfo.t);
+  } else if((e.code==='Enter'||e.code==='NumpadEnter'||e.code==='Space')&&!e.repeat){
+    e.preventDefault();activatePauseOption(PAUSE_OPTIONS[pauseFocus].id);
+  }
+});
+const projectLimit=20*1024*1024;
+function clearPickerLoading(){
+ pendingPickerLaunch=null;
+ menuPreview.cancelExit();
+ beginPickerEntry?.cancelExit?.();
+ document.body.removeAttribute?.('data-picker-exit');
+ pickList.removeAttribute?.('aria-busy');
+}
+function clearHud(){effects=[];playbackJudgments.length=0;progressPointer=null;backColor=null;stop.style.color='';hud={combo:0,points:0,miss:0,far:0};justTracker.reset();lastTimingError=null;timingTicks=[];el('combo').textContent='';el('play-score').textContent='';el('play-just-percent').textContent='';el('play-timing-error').textContent='';}
+function stopPlayCues(){noteCues?.stop();resumeCues.stop();initialDisplay=null;if(countOutput)countOutput.textContent='';}
+function stops(msg){++startGeneration;cancelAnimationFrame(animation);++pauseGeneration;pausedInfo=null;pauseFocus=0;pauseButtonHover=false;currentPlay?.rankedController?.abort();currentPlay=null;resultScores?.set(null);stopPlayCues();resultSummary=null;recordingPlay=null;recordingFallback=null;recordAttempt=null;completedReplay=null;replayNotice='';playEntryEpoch=null;practiceFade=null;audioStartMs=0;activeSkipMs=0;stop.style.opacity='';canvas.style.cursor='';pauseStatus.textContent='';setPhase('idle');el('results').hidden=true;try{activeSource?.stop()}catch{}activeSource=null;activeBuffer=null;clearInput();camera?.reset();colors?.reset();clearHud();draw(0);if(msg)change(msg);}
+function leavePlay(){
+  if(phase==='replay'){cancelReplay();return;}
+  if(phase!=='playing'&&phase!=='starting'&&phase!=='paused')return;
+  const launch=pendingPickerLaunch;
+  if(launch)clearPickerLoading();
+  stops();
+  if(launch)restorePickerLaunch(launch);
+  else if(allOpen)restoreAllSelection(null);
+  else if(selectedSong)showDifficulties(selectedSong,chart);
+  else {setPhase('title');start.focus({preventScroll:true});}
+}
+function contextTimeNow(){
+  if(!audio)return 0;
+  const ts=audio.getOutputTimestamp?.();
+  return presentedContextTime(audio.currentTime,performance.now(),ts);
+}
+function resumeRemainingMs(info,presentedAt=contextTimeNow()){
+  return info.resumeAt?Math.max(0,(info.resumeAt-presentedAt)*1000):info.resumeMs;
+}
+function updatePauseStatus(presentedAt){
+  if(phase==='paused'&&pausedInfo){
+    if(pausedInfo.resuming){
+      const remainingMs=resumeRemainingMs(pausedInfo,presentedAt);
+      const state=countInState(remainingMs,pausedInfo.resumeMs,pausedInfo.resumeBeats,pausedInfo.cueMs);
+      pauseStatus.textContent=`再開準備中 残り${state.remainingBeats}拍`;
+    }else{
+      const option=PAUSE_OPTIONS[pauseFocus]??PAUSE_OPTIONS[0];
+      pauseStatus.textContent=`一時停止中: ${option.aria}`;
+    }
+  }else pauseStatus.textContent='';
+}
+function activatePauseOption(id){
+  if(phase!=='paused'||!pausedInfo||pausedInfo.resuming)return;
+  if(id==='resume')resumePlay();
+  else if(id==='retry')retryPlay();
+  else if(id==='exit')leavePlay();
+}
+function pausePlay(){
+  if(phase!=='playing'||practiceFade)return;
+  const t=playbackTimeMs(contextTimeNow(),audioOrigin,inputOffset);
+  recordAttempt?.recorder.pause(t);
+  ++pauseGeneration;
+  cancelAnimationFrame(animation);
+  stopPlayCues();
+  try{activeSource?.stop()}catch{}
+  activeSource=null;
+  clearInput();
+  playEntryEpoch=null;stop.style.opacity='';pauseButtonHover=false;canvas.style.cursor='';
+  pausedInfo={t,resuming:false,generation:pauseGeneration,resumeAt:0,resumeMs:0,resumeBeats:LEAD_IN_BEATS,beat:0,bpm:chart.bpm};
+  pauseFocus=0;
+  setPhase('paused');
+  draw(t);
+  updatePauseStatus();
+}
+function cancelResume(){
+  if(phase!=='paused'||!pausedInfo?.resuming)return;
+  cancelAnimationFrame(animation);
+  try{activeSource?.stop()}catch{}
+  activeSource=null;
+  stopPlayCues();
+  pausedInfo.resuming=false;pausedInfo.resumeAt=0;pausedInfo.resumeMs=0;
+  if(tapLayout==='note')clearInput();
+  pauseFocus=0;canvas.style.cursor='';
+  draw(pausedInfo.t);
+  updatePauseStatus();
+}
+function finishResume(info,presentedAt){
+  if(phase!=='paused'||pausedInfo!==info||!info.resuming)return;
+  info.resuming=false;pausedInfo=null;
+  setPhase('playing');
+  updatePauseStatus();
+  // The first judgement uses the same presentation sample that opened the
+  // gate. A second timestamp read must not jump behind the frozen chart.
+  frame(undefined,info.t+(presentedAt-info.resumeAt)*1000);
+}
+function resumePlay(){
+  if(phase!=='paused'||!pausedInfo||pausedInfo.resuming)return;
+  const info=pausedInfo,attempt=++pauseGeneration;
+  let cuesArmed=false;
+  info.resuming=true;canvas.style.cursor='';
+  // Four-beat count-in at the paused position's BPM (bounded, tempo-aware).
+  const pausedBeat=wasm?.chart_beat?wasm.chart_beat(info.t+inputOffset):0;
+  const beat=Number.isFinite(pausedBeat)?pausedBeat:0;
+  const bpm=bpmAtBeat(chart.bpm,chart.tempo,beat);
+  const plan=resumeCountInPlan(chart.bpm,chart.tempo,beat);
+  info.beat=beat;info.bpm=bpm;info.resumeMs=plan.totalMs;info.cueMs=plan.cueMs;
+  info.resumeBeats=LEAD_IN_BEATS;info.resumeAt=0;
+  const active=()=>phase==='paused'&&pausedInfo===info&&info.resuming&&pauseGeneration===attempt;
+  const armCues=()=>{
+    if(cuesArmed)return;
+    cuesArmed=true;
+    if(!noteCues||!effectsBus)return;
+    const cues=noteCues,bus=effectsBus,origin=audioOrigin,adjustment=sfxTiming.get(),ticket=startGeneration;
+    void bus.preload().then(ready=>{
+      if(!ready||ticket!==startGeneration||noteCues!==cues||pauseGeneration!==attempt||
+         (!active()&&phase!=='playing'))return;
+      cues.start(audio,origin,bus.schedule,adjustment,info.t+inputOffset,info.resumeAt);
+    });
+  };
+  const begin=()=>{
+    if(!active())return;
+    // Count-in: the chart clock stays frozen at info.t while the new audio
+    // source is scheduled one four-beat span later from the same audio
+    // position, so nothing is skipped, replayed twice or judged early.
+    const countStart=audio.currentTime;
+    const resumeAt=countStart+info.resumeMs/1000;
+    const pos=(info.t+inputOffset)/1000;
+    audioOrigin=resumeAt-pos;audioStartMs=0;activeSkipMs=0;
+    if(activeBuffer){
+      const source=audio.createBufferSource();
+      source.buffer=activeBuffer;source.connect(musicOutput());
+      if(pos>=0){if(pos<activeBuffer.duration){source.start(resumeAt,pos);activeSource=source;}}
+      else{source.start(audioOrigin);activeSource=source;}
+    }
+    info.resumeAt=resumeAt;
+    resumeCues.start(effectsBus?.schedule,countStart,plan.cueMs);
+    armCues();
+    updatePauseStatus();
+    if(typeof requestAnimationFrame==='function')animation=requestAnimationFrame(waitResume);
+    else{armCues();finishResume(info,info.resumeAt);}
+  };
+  const waitResume=()=>{
+    if(!active())return;
+    // Scheduling uses the render clock; presentation/judgement uses the
+    // same output clock (and the same fallback) as the pause snapshot.
+    const presentedAt=contextTimeNow();
+    if(presentedAt>=info.resumeAt){armCues();finishResume(info,presentedAt);return;}
+    updatePauseStatus(presentedAt);
+    draw(info.t,undefined,presentedAt);
+    animation=requestAnimationFrame(waitResume);
+  };
+  const pending=audio?.state==='suspended'&&audio.resume?audio.resume():null;
+  if(pending&&typeof pending.then==='function')pending.then(begin,begin);else begin();
+}
+function retryPlay(){
+  if(phase!=='paused')return;
+  const previous=currentPlay;
+  stops();
+  if(previous?.entry&&previous?.song){
+    const launch={song:previous.song,entry:previous.entry,origin:'player',retry:true,
+      audioReady:ensureAudio().then(()=>true,()=>false),recordKey:previous.recordKey,recordFallback:previous.recordFallback,exit:null};
+    pendingPickerLaunch=launch;
+    setPhase('starting');change('読み込み中…');
+    void startPlay(launch);
+  }
+}
+function routeChart(c){
+  stops();chart=c;loadReplayJudger(wasm,c);
+  guides=createGuideTrack(compileGuides(wasm,c.guides??[]));
+  camera=chartCamera(wasm,c.camera??[]);
+  colors=chart!==practice ? chartColors(wasm,c.colors??[]) : null;
+  records=c.notes.map((n,i)=>({...n,index:i,z:wasm.note_z(i),time:wasm.note_time(i),edges:[]}));
+  noteCues=c===practice?null:createNoteCues(records);
+  c.edges.forEach(([i,j],link)=>{records[i].longHead=true;records[i].edges.push([j,link]);records[j].edges.push([i,link]);});
+  drawableLinks=compileDrawableLinks(c.edges,records);
+  drawOrder=records.slice().sort((a,b)=>a.z-b.z);
+  zValues=drawOrder.map(n=>n.z);
+  const lastNoteTime=records.reduce((m,n)=>Math.max(m,n.time),-Infinity);
+  endTime=Math.max(0,lastNoteTime);
+  chartEndMs=Math.max(0,lastNoteTime-c.offset);
+  el('title').textContent=c.title;
+  el('play-title').textContent=`${c.title} / ${c.difficulty}`;
+  el('meta').textContent=chart===practice?`${c.bpm} BPM · オリジナル練習Map`:`${c.bpm} BPM · ${c.difficulty} · ${c.notes.length} ノーツ`;
+  lastHUD='';clearHud();
+  draw(0);
+}
+let canvasGeometryReady=false;
+function syncCanvasGeometry(){
+  const width=canvas.clientWidth,height=canvas.clientHeight;
+  canvasGeometryReady=width>0&&height>0;
+  if(!canvasGeometryReady)return false;
+  const capture=phase==='replay'?replayJob?.captureHeight??0:0;
+  const displayScale=Math.min(devicePixelRatio||1,2);
+  const dpr=Math.max(displayScale,Math.min(capture/height,4096/Math.max(width,height)));
+  const w=Math.max(1,Math.round(width*dpr)),h=Math.max(1,Math.round(height*dpr));
+  if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
+  return true;
+}
+function resize(){
+  const w=canvas.width,h=canvas.height;
+  if(syncCanvasGeometry()&&(phase!=='playing'||tapLayout==='note'&&(w!==canvas.width||h!==canvas.height)))draw(drawnTime);
+}
+function depthBound(a,x,inclusive=false){let l=0,r=a.length;while(l<r){const m=(l+r)>>>1;if(a[m]<x||inclusive&&a[m]===x)l=m+1;else r=m;}return l;}
+function draw(t,palette,presentedAt){
+  noteTouchView=null;
+  const active=phase==='playing'||phase==='paused'||phase==='ended'||phase==='replay';
+  // The frozen chart (including a resume count-in) keeps its authored
+  // palette. A clear note face must not reappear in the idle colors.
+  if(palette===undefined)palette=active&&colors ? colors.sample(t) : null;
+  drawnTime=t;
+  if(!canvasGeometryReady)return;
+  const {width:w,height:h}=canvas;
+  ctx.fillStyle=palette?.background??fieldDefaults.field;ctx.fillRect(0,0,w,h);
+  for(const {y,color} of palette?.circles??[]){
+    const scale=Math.min(w/480,h/360);
+    ctx.fillStyle=color;ctx.beginPath();ctx.arc(w/2,h/2-y*scale,600*scale,0,2*Math.PI);ctx.fill();
+  }
+  if(!camera)return;
+  const base=active?wasm.position(t):0;
+  const screenProjection=cameraProjection(active?camera.sample(t):camera.home,w,h);
+  const projection=screenProjection;
+  if(active)touchDividers=touchLayoutBoundaries(tapLayout,w,h,screenMode);
+  if(phase==='playing'&&tapEnabled&&tapLayout!=='note'&&globalThis.matchMedia?.('(pointer:coarse)').matches){
+    ctx.save();ctx.fillStyle=playHudColor(palette?.background??fieldDefaults.field);ctx.globalAlpha=.12;
+    for(const ratio of touchDividers)ctx.fillRect(ratio*w,0,Math.max(1,w/900),h);
+    ctx.restore();
+  }
+  const line=(a,b,color,thickness=3)=>{
+    if(!color)return;
+    const segment=projection.segment(a,b);
+    if(!segment)return;
+    const [[x,y,z],[u,v,q]]=segment;
+    const length=Math.hypot(u-x,v-y);
+    if(length===0)return;
+    const nx=(v-y)/length*thickness/2, ny=(x-u)/length*thickness/2;
+    ctx.fillStyle=color;
+    ctx.beginPath();
+    ctx.moveTo(x+nx*z,y+ny*z);ctx.lineTo(u+nx*q,v+ny*q);
+    ctx.lineTo(u-nx*q,v-ny*q);ctx.lineTo(x-nx*z,y-ny*z);
+    ctx.closePath();ctx.fill();
+  };
+  ctx.save();
+  const laneColor=palette?palette.lane:'#a397ba';
+  const noteColor=palette?palette.notes:'#ede7fb';
+  const lanePressed=palette?palette.lanePressed:fieldDefaults.accent;
+  const scroll=DEFAULT_SCROLL*scrollSpeed/4;
+  const scrollDepth=base*scroll;
+  if(active&&guides?.hasGuides){
+    if(laneColor){
+      const height=guides.visit(scrollDepth,(a,b)=>line(a,b,laneColor));
+      if(height>0)line([-100,height,0],[100,height,0],laneColor);
+    }
+  }else{
+    for(let x=-100;x<=100;x+=50)line([x,0,LANE_START],[x,0,LANE_END],laneColor);
+    for(const x of [-100,100]){
+      line([x,75,LANE_START],[x,75,LANE_END],laneColor);
+      const scroll=((-scrollDepth%200)+200)%200;
+      for(let z=LANE_START+scroll;z<=LANE_END;z+=200){
+        line([x,0,z],[x,37.5,z+50],laneColor);
+        line([x,37.5,z+50],[x,75,z],laneColor);
+      }
+    }
+    line([-100,75,0],[100,75,0],laneColor);
+  }
+  const shownMask=phase==='replay'?replayView?.held??0:mask&~touchInterrupted;
+  for(let k=0;k<4;k++)line([-100+50*k,0,0],[-50+50*k,0,0],shownMask>>k&1?lanePressed:laneColor);
+  if(active && records){
+    const lo=depthBound(zValues,base+LANE_START/scroll),hi=depthBound(zValues,base+LANE_END/scroll,true);
+    const zOf=n=>(n.z-base)*scroll;
+    const visible=[];
+    for(let j=hi-1;j>=lo;j--){
+      const n=drawOrder[j],z=authoredNoteDepth(zOf(n),n.edges.length!==0);
+      if(z!==null&&!wasm.note_state(n.index))visible.push([n,z]);
+    }
+    const spans=[];
+    visitDrawableLinks(wasm,drawableLinks,base,scroll,link=>{
+      const [i,k]=chart.edges[link], first=records[i], second=records[k];
+      spans.push([link,first,zOf(first),second,zOf(second)]);
+    });
+    const unit=Math.min(w/480,h/360);
+    const edge=(from,to)=>paintNotePen(ctx,projection,unit,from,to);
+    const drawNoteLayer=(shadow,color)=>{
+      if(!color)return;
+      ctx.save();ctx.lineCap='round';ctx.fillStyle=ctx.strokeStyle=color;
+      for(const [,from,a,to,b] of spans)visitAuthoredLink(from,a,to,b,shadow,edge);
+      for(const [note,depth] of visible)visitAuthoredNote(note,depth,shadow,edge);
+      ctx.restore();
+    };
+    drawNoteLayer(true,laneColor);
+    drawNoteLayer(false,noteColor);
+    if(noteColor&&tapEnabled&&tapLayout==='note'&&(phase==='playing'||pausedInfo?.resuming)&&!practiceFade&&
+      (playEntryEpoch===null||playEntryOpacity(audio.currentTime-playEntryEpoch)<.99)){
+      noteTouchView={w,h,projection,unit,visible,spans};
+    }
+  }
+  ctx.restore();
+  if(phase==='idle') {
+    ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle=laneColor;
+    for(let i=0;i<keys.length;i++){
+      const p=screenProjection.point([laneX(i+1),15,0]);
+      if(p){ctx.font=`700 ${p[2]*8}px system-ui`;ctx.fillText(labels[i],p[0],p[1]);}
+    }
+  }
+  if(phase==='playing'||phase==='paused'||phase==='replay'){
+    const uiColor=playHudColor(palette?.background??fieldDefaults.field);
+    if(backColor!==uiColor){backColor=uiColor;stop.style.color=uiColor;}
+    drawPlayHud(ctx,projection,w,h,chart,hud,effects,t,uiColor,chart===practice ? undefined : {labels,mask:shownMask},screenMode,justDisplayEnabled?{justPercent:justTracker.percent()}:undefined);
+    if(chart!==practice)drawPlaybackProgress(ctx,w,h,t-chart.offset,chartEndMs,uiColor,progressPointer,playbackJudgments,screenMode);
+    if(timingBarEnabled)drawTimingErrorBar(ctx,w,h,uiColor,lastTimingError,{ticks:timingTicks,nowMs:t});
+    modLayer?.draw(t,ctx,w,h,screenProjection);
+    if(phase==='replay'){
+      const unit=Math.min(w/480,h/360);
+      drawStageText(ctx,'REPLAY',w/2,23*unit,12*unit,w/3,'center',uiColor);
+    }
+    if(phase==='playing'&&!practiceFade){
+      const ratio=canvas.clientWidth>0?canvas.width/canvas.clientWidth:1;
+      drawPauseButton(ctx,w,h,{mode:screenMode,color:uiColor,hovered:pauseButtonHover,pixelRatio:ratio});
+    }
+    if(phase==='paused'&&pausedInfo){
+      if(pausedInfo.resuming){
+        const remainingMs=resumeRemainingMs(pausedInfo,presentedAt);
+        drawResumeCountIn(ctx,w,h,{mode:screenMode,remainingMs,totalMs:pausedInfo.resumeMs,beats:pausedInfo.resumeBeats,cueMs:pausedInfo.cueMs});
+      }else drawPauseStage(ctx,w,h,{mode:screenMode,chart,focus:pauseFocus});
+    }
+    if(playEntryEpoch!==null){
+      // Original PLAYER.drawUI() draws one white veil over its first 375ms.
+      // The same AudioContext epoch starts the chart preroll: no second phase
+      // or animation end callback is allowed to start audio or judgement.
+      const opacity=playEntryOpacity(audio.currentTime-playEntryEpoch);
+      if(opacity>0){
+        ctx.save();ctx.globalAlpha=opacity;ctx.fillStyle='#fff';ctx.fillRect(0,0,w,h);ctx.restore();
+        stop.style.opacity=String(1-opacity);
+      }else{
+        playEntryEpoch=null;stop.style.opacity='';
+      }
+    }
+    if(phase==='playing'&&initialDisplay){
+      // Read the same presented audio sample as the note graphics; user input
+      // calibration changes judgement only, not this announcement's clock.
+      const at=presentedAt??audioOrigin+(t+inputOffset)/1000;
+      const n=firstCountDigit(initialDisplay,at);
+      if(at>=initialDisplay.end)initialDisplay=null;
+      const label=n?String(n):'';
+      if(countOutput&&countOutput.textContent!==label)countOutput.textContent=label;
+      if(n){
+        const unit=Math.min(w/480,h/360),y=h*.26;
+        // A white glyph alone disappears on the original white playfield.
+        // Use the HUD's palette rule, plus a contrasting edge for changing chart art.
+        const light=uiColor==='#000000'||(playEntryEpoch!==null&&playEntryOpacity(audio.currentTime-playEntryEpoch)>.5);
+        const ink=light?'#22243e':'#ffffff',edge=light?'#ffffff':'#22243e',r=1.5*unit;
+        for(const [dx,dy] of [[-r,0],[r,0],[0,-r],[0,r]])drawStageText(ctx,label,w/2+dx,y+dy,42*unit,60*unit,'center',edge);
+        drawStageText(ctx,label,w/2,y,42*unit,60*unit,'center',ink);
+      }
+    }
+  }
+  if(phase==='ended'&&resultSummary){
+    const reduced=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    drawResultStage(ctx,w,h,resultSummary,resultMotion(wasm,t-chart.offset,reduced),{
+      gameMs:performance.now()-playerEpoch,reduced,mode:screenMode,
+      showJustPercent:justDisplayEnabled,justPercent:resultSummary.justPercentText,
+      replayActions:[!replayButton.hidden?'リプレイ':null,!downloadButton.hidden?'WEBM':null].filter(Boolean),
+      replayNotice,
+    });
+    resultScores?.draw(ctx,w,h,screenMode);
+    // The original result keeps the completed seekbar and judgement marks
+    // above the blue title bar. It is not a new seek control.
+    if(chart!==practice){
+      drawPlaybackProgress(ctx,w,h,chartEndMs,chartEndMs,
+        playHudColor(palette?.background??fieldDefaults.field),null,playbackJudgments,screenMode);
+    }
+  }
+  if(practiceFade){
+    const alpha=practiceFadeAlpha(practiceFade.fade);
+    if(alpha>0){ctx.save();ctx.globalAlpha=alpha;ctx.fillStyle='#fff';ctx.fillRect(0,0,w,h);ctx.restore();}
+  }
+}
+
+function now(){
+  if(phase==='paused'&&pausedInfo)return pausedInfo.t;
+  if(practiceFade)return practiceFade.t;
+  if(!audio) return 0;
+  return playbackTimeMs(contextTimeNow(),audioOrigin,inputOffset);
+}
+function updateKeys(){
+  const previous=mask;
+  mask=0;
+  for(const k of held)mask|=1<<k;
+  for(const bits of fingers.values())mask|=bits;
+  if(phase==='playing')pressed|=mask&~previous;
+  pads.forEach((p,k)=>p.classList.toggle('active',!!(mask&(1<<k))));
+}
+function clearInput(){
+  held.clear();fingers.clear();fieldPointers.clear();exactPresses.clear();noteTouchView=null;pressed=0;
+  touchCounts=[0,0,0,0];touchInterrupted=0;updateKeys();
+}
+document.addEventListener('keydown',e=>{
+  if(phase==='settings'){if(pendingRebind>=0)captureRebind(e);return;}
+  const i=keys.indexOf(e.code);if(i<0||e.ctrlKey||e.altKey||e.metaKey||['INPUT','SELECT','TEXTAREA'].includes(e.target?.tagName))return;
+  if(phase!=='playing')return;
+  e.preventDefault();
+  if(!held.has(i)&&!e.repeat){held.add(i);updateKeys();}
+});
+document.addEventListener('keyup',e=>{held.delete(keys.indexOf(e.code));updateKeys();});
+pads.forEach((p,start)=>{
+ p.addEventListener('pointerdown',e=>{if(phase!=='playing'||tapLayout==='note')return;e.preventDefault();p.setPointerCapture(e.pointerId);fingers.set(e.pointerId,1<<start);updateKeys();});
+ p.addEventListener('pointermove',e=>{
+   if(!fingers.has(e.pointerId))return;
+   const next=document.elementFromPoint(e.clientX,e.clientY)?.closest('[data-lane]');
+   if(next){const bits=1<<Number(next.dataset.lane);if(fingers.get(e.pointerId)!==bits){fingers.set(e.pointerId,bits);updateKeys();}}
+ });
+ for(const type of ['pointerup','pointercancel','lostpointercapture'])p.addEventListener(type,e=>{fingers.delete(e.pointerId);updateKeys();});
+ p.addEventListener('click',e=>{if(phase==='playing'&&e.detail===0&&!e.pointerType&&!(mask&(1<<start)))pressed|=1<<start;});
+});
+function updateTouchLane({pointerId,clientX,clientY},rect){
+  const insideY=rect.height>0&&clientY>=rect.top&&clientY<rect.bottom;
+  const bits=insideY?touchContactMask(clientX,rect,touchDividers,tapLayout,screenMode):0;
+  if(!bits)return fingers.delete(pointerId);
+  if(fingers.get(pointerId)===bits)return false;
+  fingers.set(pointerId,bits);
+  return true;
+}
+function setFieldTouch({pointerId,clientX,clientY},down=false){
+  const point=fieldPointers.get(pointerId)??{note:null,link:null};
+  Object.assign(point,{pointerId,clientX,clientY});
+  fieldPointers.set(pointerId,point);
+  const rect=canvas.getBoundingClientRect();
+  if(tapLayout==='note'){
+   if(down&&noteTouchView&&noteTouchView.w===canvas.width&&noteTouchView.h===canvas.height&&exactPresses.size<MAX_EXACT_TOUCH_IDS){
+    const screen=touchCanvasPoint(point,rect,canvas.width,canvas.height);
+    if(screen){
+     const id=pickProjectedNote(screen,noteTouchView,now(),wasm.touch_note_window_ms(),wasm.touch_note_candidate,exactPresses);
+     if(id!==null){point.note=id;exactPresses.add(id);}
+    }
+   }
+   return;
+  }
+  if(updateTouchLane(point,rect))updateKeys();
+}
+function sampleExactTouch(){
+ const notes=[...exactPresses];exactPresses.clear();
+ const view=noteTouchView;
+ if(!view||view.w!==canvas.width||view.h!==canvas.height||!fieldPointers.size)return {notes,links:[]};
+ const active=new Set();
+ for(let i=0;i<wasm.active_link_count();i++){
+  const id=wasm.active_link_index(i);if(wasm.touch_link_active(id))active.add(id);
+ }
+ const links=active.size?coveredProjectedLinks(fieldPointers.values(),view,active,canvas.getBoundingClientRect(),view.w,view.h):[];
+ return {notes,links};
+}
+fieldElement.addEventListener('pointerdown',e=>{
+  const playing=phase==='playing',recontact=tapLayout==='note'&&phase==='paused'&&pausedInfo?.resuming;
+  if(!tapEnabled||(!playing&&!recontact)||!['touch','pen'].includes(e.pointerType)||e.target.closest?.('#stop'))return;
+  e.preventDefault();fieldElement.setPointerCapture(e.pointerId);
+  setFieldTouch(e,playing);
+});
+fieldElement.addEventListener('pointermove',e=>{
+  if(fieldPointers.has(e.pointerId))setFieldTouch(e);
+});
+for(const type of ['pointerup','pointercancel','lostpointercapture']) {
+ fieldElement.addEventListener(type,e=>{
+  if(type==='pointercancel')exactPresses.delete(fieldPointers.get(e.pointerId)?.note);
+  fieldPointers.delete(e.pointerId);
+  if(fingers.delete(e.pointerId))updateKeys();
+ });
+}
+addEventListener('blur',()=>{
+  clearInput();
+  if(phase==='playing')pausePlay();
+  else if(phase==='paused'&&pausedInfo?.resuming)cancelResume();
+});
+document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden)return;
+  if(phase==='replay'||replayExportJob)cancelReplay();
+  else if(phase==='playing')pausePlay();
+  else if(phase==='paused'&&pausedInfo?.resuming)cancelResume();
+});
+const meterAudio=(c,seconds,bpm)=>{
+  const rate=c.sampleRate, out=c.createBuffer(1,Math.ceil(rate*seconds),rate), data=out.getChannelData(0);
+  for(let beat=0;beat<seconds*bpm/60;beat++){
+    const start=Math.round(beat*60*rate/bpm),strong=beat%4===0,note=[196,246.94,293.66,329.63][Math.floor(beat/4)%4];
+    for(let n=0;n<rate*.29&&start+n<data.length;n++){
+      const t=n/rate, pulse=Math.sin(2*Math.PI*(strong?96:145)*t)*Math.exp(-t*(strong?23:41))*.20;
+      const tone=(Math.sin(2*Math.PI*note*t)+.27*Math.sin(4*Math.PI*note*t))*Math.exp(-t*14)*.12;
+      const fade=Math.min(1,t*800);data[start+n]+=(pulse+tone)*fade;
+    }
+  }
+  return out;
+}
+const titleMusic=createTitleMusic({context:()=>audio,volume:()=>audioPreferences.gain('music'),
+ load(){const recording=preparedCatalogue.audio.get(titleRecording);if(!recording)throw Error('Title audio not prepared');return recording.arrayBuffer();},
+});
+audioPreferences.subscribe((channel,value)=>{
+ if(channel==='music'){if(!privateSitePreview)titleMusic.sync();menuPreview.wake();}
+ if(channel==='music'&&musicGain)musicGain.gain.setTargetAtTime(value/100,audio.currentTime,.012);
+});
+function musicOutput(){
+ if(!musicGain){
+  musicGain=audio.createGain();
+  musicGain.gain.value=audioPreferences.gain('music');
+  musicGain.connect(audio.destination);
+ }
+ return musicGain;
+}
+async function ensureAudio(){
+ if(!audio){
+  audio=new (window.AudioContext||window.webkitAudioContext)();
+  audio.addEventListener?.('statechange',menuPreview.wake);
+ }
+ const start=audio.state==='running'?null:audio.resume();
+ try{
+  effectsBus??=createSfxBus(audio);
+  void effectsBus.preload();
+ }catch{} // An unavailable SFX mixer must not stop chart audio.
+ await start;
+ if(!privateSitePreview)titleMusic.sync();
+ menuPreview.wake();
+}
+const playSfx=name=>effectsBus?.play(name);
+const unlockTitleAudio=event=>{
+ if(event.isTrusted&&phase==='title')void ensureAudio().catch(()=>{});
+};
+document.addEventListener('pointerdown',unlockTitleAudio,{capture:true});
+document.addEventListener('keydown',unlockTitleAudio,{capture:true});
+if(document.addEventListener)bindSfxControls(document,{
+ prepare:()=>{void ensureAudio().catch(()=>{});},play:playSfx,
+});
+function frame(stamp,firstPlaybackTime){
+  if(phase!=='playing')return;
+  const frameStamp=Number.isFinite(stamp)?stamp:performance.now();
+  if(practiceFade){
+    const elapsed=Math.max(0,frameStamp-practiceFade.lastAt);
+    practiceFade.lastAt=frameStamp;
+    practiceFade.fade+=elapsed/PRACTICE_FADE_MS;
+    if(practiceFade.fade>1){
+      const target=practiceFade.targetMs;
+      practiceFade=null;
+      restartPractice(target);
+      return;
+    }
+    draw(practiceFade.t,practiceFade.palette);
+    animation=requestAnimationFrame(frame);
+    return;
+  }
+  const t=firstPlaybackTime??now();
+  const tap=sampleTouchRearm(fingers.values(),touchCounts,touchInterrupted);
+  touchCounts=tap.counts;
+  let keyMask=0;
+  for(const lane of held)keyMask|=1<<lane;
+  touchInterrupted=tap.release&~keyMask;
+  const heldMask=mask&~touchInterrupted, pressedMask=(pressed|(tap.repress&~keyMask))&~touchInterrupted;
+  const exact=tapEnabled&&tapLayout==='note'?sampleExactTouch():null;
+  recordAttempt?.recorder.frame(t,heldMask,pressedMask,exact);
+  pressed=0;
+  const {count,palette}=judgeAndPresent(t,heldMask,pressedMask,true,exact);
+  // Re:LASER PRACTICE: FC restarts on MISS, AJ on any non-JUST judgement.
+  let practiceFail=null;
+  if(practiceMode!=='off'&&count){
+    const judged=[];
+    for(let i=0;i<count;i++){
+      const note=wasm.judgment_note(i);
+      judged.push({kind:wasm.judgment_kind(i),chartMs:Math.max(0,records[note].time-chart.offset)});
+    }
+    practiceFail=practiceFailure(practiceMode,judged);
+  }
+  if(replayReachedResult(wasm,t,endTime)){
+    showResult();
+    return;
+  }
+  if(practiceFail){
+    const targetMs=practiceRestartTargetMs(practiceFail.chartMs);
+    ++startGeneration;
+    stopPlayCues();
+    try{activeSource?.stop()}catch{}
+    activeSource=null;
+    clearInput();
+    recordingPlay=null;
+    recordAttempt=null;
+    practiceFade={t,fade:0,lastAt:frameStamp,targetMs,palette};
+    draw(t,palette);
+    animation=requestAnimationFrame(frame);
+    return;
+  }
+  animation=requestAnimationFrame(frame);
+}
+
+function judgeAndPresent(t,heldMask,pressedMask,paint,exact){
+  const points=wasm.score_points(0),palette=colors?.sample(t)??null;
+  applyReplayInputs(wasm,t,heldMask,pressedMask,exact);
+  const combo=wasm.stat(3);hud={combo,points,miss:wasm.stat(2),far:wasm.stat(1)};
+  const count=wasm.judgment_count();
+  const feedback=wasm.feedback_count();
+  if(feedback){
+    const color=playHudColor(palette?.background??fieldDefaults.field);
+    for(let i=Math.max(0,feedback-80);i<feedback;i++){
+      const from=records[wasm.feedback_from(i)],to=records[wasm.feedback_to(i)];
+      const kind=wasm.feedback_kind(i);
+      if(kind!==4&&from.longHead)continue; // Keep Long MISS, hide successful Long labels without changing score/timing.
+      const f=wasm.feedback_fraction(i);
+      effects.push({kind,lane:from.lane+(to.lane-from.lane)*f,height:from.height+(to.height-from.height)*f,at:t,color});
+    }
+  }
+  if(effects.length)effects=effects.filter(e=>e.at+judgmentLife(e.kind)>=t).slice(-80);
+  for(let i=0;i<count;i++){
+    const kind=wasm.judgment_kind(i), errorMs=wasm.judgment_error_ms(i);
+    const source=wasm.judgment_source?.(i)??1;
+    justTracker.add(kind,errorMs);
+    if(source===1&&(kind===1||kind===2||kind===3)&&Number.isFinite(errorMs))lastTimingError={kind,ms:errorMs};
+    addTimingTick(timingTicks,{kind,errorMs,at:t,source});
+  }
+  if(paint)draw(t,palette);
+  // The original draws the bar before loading the current frame's judgment log.
+  if(chart!==practice)for(let i=0;i<count;i++){
+    const kind=wasm.judgment_kind(i);
+    if(kind!==1)addPlaybackJudgment(playbackJudgments,kind,records[wasm.judgment_log_note(i)].time-chart.offset,chartEndMs);
+  }
+  const justText=justDisplayEnabled?`Just% ${formatJustPercent(justTracker.percent())}`:'';
+  const timingText=lastTimingError?`${lastTimingError.kind===1?'JUST':lastTimingError.kind===2?'EARLY':'LATE'} ${formatTimingErrorMs(lastTimingError.ms)}`:'';
+  const key=`${combo}:${points}:${justText}:${timingText}`;
+  if(key!==lastHUD){
+    lastHUD=key;el('combo').textContent=combo?`${combo} COMBO`:'';
+    el('play-score').textContent=`スコア ${formatScore(points)}`;
+    el('play-just-percent').textContent=justText;
+    el('play-timing-error').textContent=timingText;
+  }
+  return {count,palette};
+}
+function resultFrame(){
+  if(phase!=='ended'||!resultSummary)return;
+  const reduced=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  draw(resultBackdrop+(reduced?0:performance.now()-resultEpoch));
+  if(!reduced)animation=requestAnimationFrame(resultFrame);
+}
+function showResult(){
+  // PLAYER.result keeps the current recording alive. Back still runs stops().
+  clearInput();
+  const delta=wasm.recommended_offset_delta();
+  const published=replayJudgementSummary(wasm,justTracker.percent());
+  const {score,rank,justPercent}=published;
+  const replay=recordAttempt?.recorder.finish(published);
+  completedReplay=replay?{replay,locator:recordAttempt.locator}:null;
+  replayNotice=!replay&&(recordAttempt||currentPlay?.replayUnavailable)?'このプレイのリプレイは記録できませんでした。':'';
+  el('result-replay-status').textContent=replayNotice;
+  if(completedReplay&&!sessionPacks.has(completedReplay.locator.packId)){
+   const locator=completedReplay.locator;
+   void Promise.resolve().then(()=>storeReplay(replayHistoryItem(replay,locator),replay)).catch(()=>{
+    if(completedReplay?.replay===replay){replayNotice='履歴へ保存できませんでした。この画面では再生できます。';if(phase==='ended')draw(drawnTime);}
+   });
+  }
+  recordAttempt=null;
+  refreshReplayButtons();
+  const justPercentText=formatJustPercent(justPercent);
+  if(recordingPlay)recordCompletedPlay(recordingPlay,score,rank,undefined,justPercent==null?undefined:roundJustPercent(justPercent,2),recordingFallback);
+  recordingPlay=null;recordingFallback=null;
+  resultSummary={
+    recommendedOffset:Number.isFinite(delta)?{value:inputOffset+delta,delta}:null,
+    title:chart.title,difficulty:chart.difficulty,author:typeof chart.author==='string'?chart.author:'',
+    rank,score:formatScore(score),
+    counts:published.counts,
+    justPercent,justPercentText,
+  };
+  syncResultSource();
+  el('result-just-row').hidden=!justDisplayEnabled;
+  el('result-just-percent').textContent=justDisplayEnabled?justPercentText:'';
+  resultBackdrop=drawnTime;resultEpoch=performance.now();
+  for(const field of ['title','difficulty','rank','score'])el('result-'+field).textContent=resultSummary[field];
+  ['just','far','miss'].forEach((name,i)=>{el('result-'+name).textContent=resultSummary.counts[i];});
+  const recommendation=resultSummary.recommendedOffset;
+  el('result-offset').textContent=recommendation
+    ?`${recommendation.value} (${recommendation.delta>=0?'+':''}${recommendation.delta})`
+    :'-';
+  setPhase('ended');
+  el('results').hidden=false;
+  showOnlineResult();
+  el('result-title').focus({preventScroll:true});
+  resultFrame();
+}
+function leaveResult(){
+  if(phase!=='ended')return;
+  cancelReplay();
+  stops();
+  if(allOpen)restoreAllSelection('result');
+  else if(selectedSong)showDifficulties(selectedSong,chart,true,'result');
+  else {setPhase('title');start.focus({preventScroll:true});}
+}
+// One audio epoch for the recording, hit-sound cues and judgement clock.
+// Normal starts schedule the recording from audio zero for the original
+// four-second preroll. SKIP INTRO / PRACTICE restarts start the recording
+// directly at the audio position that reaches the skip target at launch+4 s;
+// notes before that target are passed without judging (WASM skip_before) and
+// past hit cues are never scheduled.
+function eligibleReplayLocator(launch,track){
+ if(chart===practice||practiceMode!=='off'||!track||!launch.entry)return null;
+ const ordinal=launch.song?.charts.indexOf(launch.entry);
+ if(!Number.isSafeInteger(ordinal)||ordinal<0)return null;
+ return {packId:track.packId,row:track.row,ordinal,title:launch.song.title,difficulty:launch.entry.difficulty,
+  originalId:launch.entry.originalId??null,audioDigest:null};
+}
+async function replayAudioDigest(track){
+ if(trackDecode?.id!==track?.id||!trackDecode?.file)return null;
+ const found=trackDecode;
+ found.digest??=found.file.arrayBuffer().then(async bytes=>
+  Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join(''));
+ return found.digest;
+}
+function syncResultSource(confirmed=null){
+ if(!resultSummary)return;
+ const localName=currentPlay?.localPackTitle;
+ const sourceLabel=rankSourceLabel(confirmed)||(localName?'Pack：'+localName:'');
+ resultSummary.sourceLabel=sourceLabel;
+ const elSource=el('result-source');
+ elSource.textContent=sourceLabel;elSource.hidden=!sourceLabel;
+}
+function showOnlineResult(){
+ const board=currentPlay?.ranked;
+ if(phase!=='ended'||!resultScores||!board||!replayCanSubmitScore(completedReplay?.replay,{allowNote:board.replayJudgeVersion===NOTE_REPLAY_JUDGE_VERSION})||
+    completedReplay.replay.judgeVersion!==board.replayJudgeVersion||completedReplay.replay.chartDigest!==board.revision.chartDigest||completedReplay.locator.audioDigest!==board.revision.audioDigest)return;
+ syncResultSource(board.source);
+ resultScores.set(board,resultSummary,completedReplay);
+ draw(drawnTime);
+}
+async function beginOnlinePlay(play,locator,chartDigest){
+ // The regular game's boot does not opt in. Only a known local archive, its
+ // actual decoded recording and its chart are eligible, never a title guess.
+ if(!resultScores||!locator?.audioDigest||!chartDigest||skipIntroMs!==0)return;
+ const pack=packs.get(locator.packId);
+ if(!isImportedPackId(locator.packId)||!['rlmap-v2','rmpack-v1'].includes(pack?.sourceFormat)||
+    pack.nativeMods?.length||chart.modReferences?.length)return;
+ const controller=new AbortController();
+ play.rankedController=controller;
+ try{
+  let digest=rankedArchivalDigests.get(pack);
+  if(!digest){
+   digest=(async()=>{
+    const archive=sessionPacks.get(locator.packId)?.archive??await readPackArchive(locator.packId);
+    if(!archive||archive.size>64*1024*1024)return null;
+    const hash=await crypto.subtle.digest('SHA-256',await archive.arrayBuffer());
+    return Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('');
+   })();
+   rankedArchivalDigests.set(pack,digest);
+   void digest.catch(()=>rankedArchivalDigests.delete(pack));
+  }
+  const assetRevision=await digest;
+  if(!assetRevision||currentPlay!==play||controller.signal.aborted)return;
+  const release=pack.publicRelease&&pack.publicRelease.assetRevision===assetRevision?
+   rankReleaseSelection({itemId:pack.publicRelease.itemId,itemVersion:pack.publicRelease.itemVersion,ordinal:play.entry?.publicSourceOrdinal}):null;
+  if(pack.publicRelease&&!release)return;
+  const board=await beginMapScore({assetRevision,chartDigest,audioDigest:locator.audioDigest,...release&&{release}},{noteTouch:play.noteTouch,allowNote:scoreboards.noteEnabled===true,fetcher:scoreboards.transport,signal:controller.signal});
+  if(!board||currentPlay!==play||controller.signal.aborted)return;
+  play.ranked=board;
+  showOnlineResult();
+ }catch{}finally{if(play.rankedController===controller)play.rankedController=null;}
+}
+async function loadReplayTarget(locator){
+ const pack=packs.get(locator.packId);
+ const song=pack?.songs.find((s,i)=>s.title===locator.title&&trackFor(s,pack.id,i)?.row===locator.row);
+ const entry=song?.charts[locator.ordinal];
+ if(!entry||entry.difficulty!==locator.difficulty||(entry.originalId??null)!==locator.originalId)
+  throw Error('記録した版の譜面がありません。');
+ const score=Number.isSafeInteger(entry.originalId)?preparedCatalogue.charts.get(entry.originalId):entry;
+ if(!score)throw Error('記録した版の譜面がありません。');
+ return {score,track:trackFor(song,pack.id,pack.songs.indexOf(song)),song,pack};
+}
+function refreshReplayButtons(){
+ replayButton.hidden=!completedReplay;
+ replayButton.disabled=Boolean(replayJob||replayExportJob);
+ downloadButton.hidden=!completedReplay||typeof replayExporter!=='function';
+ downloadButton.disabled=Boolean(replayJob||replayExportJob);
+}
+function replayMessage(text){
+ if(phase==='ended'){
+  replayNotice=text;el('result-replay-status').textContent=text;draw(drawnTime);
+ }else change(text);
+}
+async function requestReplay(record,download=false){
+ if(!record||replayJob||replayExportJob)return;
+ let exportJob=null;
+ try{
+  if(download&&replayExporter){
+   exportJob=new AbortController();replayExportJob=exportJob;refreshReplayButtons();
+   replayMessage('動画を書き出しています…');
+   await replayExporter(record,{startReplay,signal:exportJob.signal});
+   if(phase==='ended'||phase==='settings')replayMessage('リプレイ動画を書き出しました。');
+  }else await startReplay(record);
+ }catch(error){
+  if(error?.name!=='AbortError')replayMessage(error.message||'リプレイを開始できませんでした。');
+  else if(download&&(phase==='ended'||phase==='settings'))replayMessage('動画の書き出しを取り消しました。');
+ }finally{
+  if(exportJob&&replayExportJob===exportJob){replayExportJob=null;refreshReplayButtons();}
+ }
+}
+// All viewers use the same entry point. An exporter observes the Canvas and
+// game audio buses at the boundaries, not a second replay implementation.
+async function startReplay(record,{beforeStart,onFrame,onSound,onEnd,onAbort,signal,captureHeight,publishedRevision}={}){
+ const origin=phase;
+ if(replayJob||!record||(origin!=='ended'&&origin!=='settings'))throw new DOMException('Replay cancelled','AbortError');
+ const controller=new AbortController(),job={origin,controller,onAbort,onEnd,onFrame,onSound,
+  captureHeight:[360,720,1080].includes(captureHeight)?captureHeight:0};
+ const externalAbort=()=>{if(replayJob===job)cancelReplay();};
+ if(signal?.aborted)throw new DOMException('Replay cancelled','AbortError');
+ signal?.addEventListener('abort',externalAbort,{once:true});
+ job.disconnect=()=>signal?.removeEventListener('abort',externalAbort);
+ const check=()=>{if(replayJob!==job||controller.signal.aborted)throw new DOMException('Replay cancelled','AbortError');};
+ replayJob=job;
+ replayNotice='';el('result-replay-status').textContent='';refreshReplayButtons();
+ try{
+  const playback=createReplayPlayer(record.replay);
+  await ensureAudio();check();
+  let buffer=activeBuffer,target=null;
+  if(origin==='settings'){
+   target=await loadReplayTarget(record.locator);check();
+   if(await replayChartDigest(target.score)!==record.replay.chartDigest)throw Error('譜面が編集されています。記録した版では再生できません。');
+   check();buffer=await decodeTrack(target.track);check();
+   if(await replayAudioDigest(target.track)!==record.locator.audioDigest)throw Error('音源が変更されています。記録した音源では再生できません。');
+  }else if(completedReplay?.replay!==record.replay&&(!buffer||!exactScoreRevision(publishedRevision,currentPlay?.ranked?.revision)||
+            record.replay.chartDigest!==completedReplay?.replay?.chartDigest||publishedRevision?.audioDigest!==completedReplay?.locator?.audioDigest)){
+   throw Error('このリザルトから別の版の記録は再生できません。');
+  }
+  check();
+  if(!replayTouchTargetsFit(record.replay,target?.score??chart))throw Error('リプレイの入力が譜面と一致しません。');
+  if(beforeStart&&audioPreferences.gain('sfx')>0){
+   if(!await effectsBus?.preload())throw Error('ヒット音を読み込めないため、動画を書き出せません。');
+   check();
+  }
+  if((target?.score??chart).offset+record.replay.options.skipMs!==record.replay.options.skipBeforeMs&&record.replay.options.skipMs)
+   throw Error('記録したスキップ位置を再現できません。');
+  if(record.replay.options.skipBeforeMs!==null&&buffer&&record.replay.options.skipBeforeMs>buffer.duration*1000)
+   throw Error('記録したスキップ位置を再現できません。');
+  try{activeSource?.stop();}catch{}
+  activeSource=null;stopPlayCues();menuPreview.stop({keepBuffer:true});
+  const audioOutputs=[musicOutput(),effectsBus?.output].filter(Boolean);
+  // Arrange the destination surface before an exporter inspects its size.
+  job.returnState=origin==='settings'?{
+   chart,selectedSong,selectedTrack,activePack,songs,pickerHidden:el('song-picker').hidden,
+  }:null;
+  cancelAnimationFrame(animation);
+  if(target){
+   activatePack(target.pack.id);selectedSong=target.song;selectedTrack=target.track;
+   usePackageMapGlyphs(target.song);routeChart(target.score);
+   settings.hidden=true;el('song-picker').hidden=true;
+  }
+  el('results').hidden=true;
+  setPhase('replay');syncCanvasGeometry();
+  stop.setAttribute('aria-label','リプレイを終了');
+  replayView={playback,record,job,held:0,last:record.replay.frames[0][0],ready:false};
+  clearInput();clearHud();lastHUD='';wasm.reset();camera.reset();colors?.reset();
+  draw(replayView.last);
+  await beforeStart?.({canvas,audioContext:audio,audioOutputs,effectsBus,hasAudio:Boolean(buffer),signal:controller.signal});check();
+  ++startGeneration;
+  activeBuffer=buffer??null;
+  inputOffset=record.replay.options.inputOffsetMs;
+  scheduleAttempt(audio.currentTime,record.replay.options.skipMs,startGeneration,record.replay.options.sfxOffsetMs);
+  replayView.ready=true;
+  animation=requestAnimationFrame(replayFrame);
+ }catch(error){
+  if(replayJob===job)cancelReplay(error,false);
+  throw error;
+ }
+}
+function replayFrame(){
+ const view=replayView;
+ if(phase!=='replay'||!view?.ready)return;
+ const target=now();
+ view.playback.advance(target,(t,held,pressed,exact)=>{
+  view.held=held;view.last=t;judgeAndPresent(t,held,pressed,false,exact);
+ });
+ const drawnJudgeTime=view.playback.done?view.last:target;
+ draw(drawnJudgeTime);
+ // Invert playbackTimeMs for precisely the scene we drew. Encoder startup,
+ // output-device latency and a late final RAF are not part of the replay.
+ try{view.job.onFrame?.(audioOrigin+(drawnJudgeTime+inputOffset)/1000);}catch(error){cancelReplay(error,false);replayMessage(error.message);return;}
+ if(replayView!==view)return;
+ if(!view.playback.done){animation=requestAnimationFrame(replayFrame);return;}
+ const result=replayJudgementSummary(wasm,justTracker.percent());
+ if(!replayReachedResult(wasm,view.last,endTime)||!replayResultsMatch(result,view.record.replay.result)){
+  const error=Error('記録と再生の判定が一致しません。');
+  cancelReplay(error,false);replayMessage(error.message);return;
+ }
+ finishReplay();
+}
+function finishReplay(error=null){
+ const job=replayJob;if(!job)return;
+ const started=phase==='replay';
+ replayJob=null;replayView=null;job.disconnect();
+ if(started){++startGeneration;cancelAnimationFrame(animation);stopPlayCues();}
+ if(error)job.controller.abort(error);
+ // Export observers must see the final gameplay pixels before the menus.
+ try{
+  const callback=error?job.onAbort:job.onEnd;
+  const value=callback?.(error??undefined);
+  value?.catch?.(()=>{});
+ }catch{}
+ if(started){
+  try{activeSource?.stop();}catch{}
+  activeSource=null;clearInput();
+  stop.setAttribute('aria-label','プレイを終了して戻る');
+ }
+ if(!started){refreshReplayButtons();return;}
+ if(job.origin==='ended'){
+  resultBackdrop=drawnTime;resultEpoch=performance.now();setPhase('ended');el('results').hidden=false;syncCanvasGeometry();
+  refreshReplayButtons();
+  (replayButton.hidden?el('result-back'):replayButton).focus({preventScroll:true});resultFrame();
+ }else{
+  const from=job.returnState;
+  selectedSong=from?.selectedSong??null;selectedTrack=from?.selectedTrack??null;
+  if(from?.chart)routeChart(from.chart);else stops();
+  if(from?.activePack)activatePack(from.activePack);
+  else {activePack=null;songs=from?.songs??[];setImportedGlyphs([]);}
+  usePackageMapGlyphs(selectedSong);
+  el('song-picker').hidden=from?.pickerHidden??false;
+  setPhase('settings');settings.hidden=false;
+  el('replay-history-toggle').focus({preventScroll:true});
+ }
+}
+function cancelReplay(error=new DOMException('Replay cancelled','AbortError'),report=false){
+ if(replayJob)finishReplay(error);
+ if(replayExportJob&&!replayExportJob.signal.aborted)replayExportJob.abort(error);
+ if(report)replayMessage(error.message);
+}
+function syncReplayRetention(){
+ const keep=readReplayRetention(),input=el('option-replay-keep');
+ input.value=String(keep);
+ el('option-replay-keep-label').textContent='リプレイの保存数：'+keep+' 件';
+}
+function historyOpen(){
+ return phase==='settings'&&!el('settings-system-panel').hidden&&el('replay-history-toggle').getAttribute('aria-expanded')==='true';
+}
+function clearReplayHistory(){
+ ++historyLoad;el('replay-history-toggle').setAttribute('aria-expanded','false');
+ el('replay-history-list').replaceChildren();el('replay-history-more').hidden=true;el('replay-history-more').dataset.cursor='';
+}
+async function renderReplayHistory(cursor=null){
+ if(!historyOpen())return;
+ const generation=++historyLoad,more=el('replay-history-more'),list=el('replay-history-list');
+ if(cursor===null)list.replaceChildren();
+ more.hidden=true;
+ try{
+  const items=await listReplayHistory(13,cursor);if(generation!==historyLoad||!historyOpen())return;
+  if(!items.length&&!list.childElementCount){
+   const text=document.createElement('p');text.className='option-readout';text.textContent='保存されたリプレイはありません。';list.append(text);
+  }
+  for(const item of items.slice(0,12)){
+   const row=document.createElement('button');row.type='button';
+   const stamp=new Date(item.finishedMs).toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'numeric',minute:'2-digit'});
+   row.textContent=stamp+' · '+item.locator.title+' / '+item.locator.difficulty+' · '+item.score;
+   row.setAttribute('aria-label','リプレイ '+item.locator.title+' / '+item.locator.difficulty+' '+item.score+' '+stamp);
+   const play=async download=>{
+    if(replayJob||!historyOpen())return;
+    try{
+     const replay=await readReplay(item.id);
+     if(!historyOpen())return;
+     if(!replay)throw Error('このリプレイは履歴にありません。');
+     await requestReplay({replay,locator:item.locator},download);
+    }catch(error){replayMessage(error.message);}
+   };
+   row.addEventListener('click',()=>void play(false));
+   list.append(row);
+   if(replayExporter){
+    const download=document.createElement('button');download.type='button';download.textContent='WEBM '+item.locator.title;
+    download.setAttribute('aria-label','WebMで保存 '+item.locator.title+' / '+item.locator.difficulty);
+    download.addEventListener('click',()=>void play(true));list.append(download);
+   }
+  }
+  if(items.length>12){more.dataset.cursor=items[11].id;more.hidden=false;}
+ }catch{
+  if(generation===historyLoad&&historyOpen())change('リプレイの履歴を読み込めませんでした。');
+ }
+}
+el('option-replay-keep').addEventListener('change',async e=>{
+ if(!e.target.value||!e.target.checkValidity()){syncReplayRetention();return;}
+ const keep=writeReplayRetention(e.target.valueAsNumber);syncReplayRetention();
+ try{await trimReplays(keep);if(historyOpen())await renderReplayHistory();}
+ catch{if(phase==='settings')change('保存数は変更しましたが、履歴の整理に失敗しました。');}
+});
+el('replay-history-toggle').addEventListener('click',()=>{
+ if(historyOpen()){clearReplayHistory();return;}
+ el('replay-history-toggle').setAttribute('aria-expanded','true');void renderReplayHistory();
+});
+el('replay-history-more').addEventListener('click',e=>void renderReplayHistory(e.currentTarget.dataset.cursor));
+
+function scheduleAttempt(epoch,requestedSkipMs,ticket,adjustment=sfxTiming.get(),announce=false){
+  const imported=chart!==practice;
+  const requested=imported?Math.max(0,Math.round(Number(requestedSkipMs)||0)):0;
+  const durationMs=activeBuffer?activeBuffer.duration*1000:Infinity;
+  const targetBeat=requested?wasm.chart_beat(chart.offset+requested):0;
+  let clock=skipIntroStart(epoch,chart.offset,requested,imported,durationMs,{bpm:chart.bpm,tempo:chart.tempo,targetBeat});
+  const skip=clock.skipMs>0?clock.skipMs:0;
+  if(skip>0)wasm.skip_before(chart.offset+skip);
+  if(announce&&initialCountEnabled){
+    const plan=firstNoteCountPlan(records,b=>wasm.beat_time(b),n=>wasm.note_state(n.index)===0);
+    // Never stretch training, an authored skip, or an automatic practice restart.
+    const canExtendPreparation=imported&&requested===0&&practiceMode==='off';
+    const count=initialCountSchedule(clock,plan,epoch,canExtendPreparation);
+    clock=count.clock;initialDisplay=count.display;
+    if(initialDisplay){
+      const {steps}=initialDisplay,begin=steps[0].when;
+      resumeCues.start(effectsBus?.schedule,begin,steps.map(c=>(c.when-begin)*1000));
+    }
+  }
+  audioOrigin=clock.audioOrigin;audioStartMs=clock.audioStartMs;activeSkipMs=skip;
+  if(activeBuffer){
+    const output=musicOutput();
+    activeSource=audio.createBufferSource();activeSource.buffer=activeBuffer;activeSource.connect(output);
+    const offset=clock.audioStartMs/1000;
+    if(offset>0)activeSource.start(clock.startAt,offset);
+    else activeSource.start(clock.startAt);
+    replayJob?.onSound?.({buffer:activeBuffer,when:clock.startAt,epoch,offset,gain:output.gain.value});
+  }
+  if(noteCues&&effectsBus){
+    const cues=noteCues,bus=effectsBus,origin=audioOrigin;
+    const fromMs=skip>0?chart.offset+skip:0;
+    void bus.preload().then(ready=>{
+      if(!ready||ticket!==startGeneration||noteCues!==cues)return;
+      cues.start(audio,origin,bus.schedule,adjustment,fromMs);
+    });
+  }
+  return {skipMs:skip,audioStartMs:clock.audioStartMs,startAt:clock.startAt,audioOrigin};
+}
+function restartPractice(targetMs){
+  if(phase!=='playing'||!activeBuffer)return;
+  const ticket=++startGeneration;
+  try{activeSource?.stop()}catch{}
+  activeSource=null;
+  stopPlayCues();
+  wasm.reset();
+  clearHud();
+  clearInput();
+  pressed=0;
+  practiceFade=null;
+  const epoch=audio.currentTime;
+  scheduleAttempt(epoch,targetMs,ticket);
+  playEntryEpoch=null;
+  lastHUD='';
+  syncCanvasGeometry();
+  frame();
+}
+async function startPlay(launch){
+ if(phase==='playing'||phase==='paused'||pendingPickerLaunch!==launch)return;
+ const ticket=++startGeneration;setPhase('starting');
+ change('読み込み中…');
+ try{
+   if(!await launch.audioReady)throw Error('Audio could not start');
+   if(ticket!==startGeneration||pendingPickerLaunch!==launch)return;
+   const track=selectedTrack;
+   change('音源を読み込み中…');
+   let buffer;
+   try{buffer=chart===practice?meterAudio(audio,(endTime+1000)/1000,chart.bpm):await decodeTrack(track);}
+   catch(error){if(ticket===startGeneration)menuPreview.loadFailed(track);throw error;}
+   if(ticket!==startGeneration)return;
+   if(launch.exit&&!await launch.exit)return;
+   if(ticket!==startGeneration||pendingPickerLaunch!==launch)return;
+   // The network bank is already at boot; finish context-local decode before
+   // issuing the shared music/hit schedule rather than omitting early cues.
+   if(effectsBus)await effectsBus.preload();
+   if(ticket!==startGeneration||pendingPickerLaunch!==launch)return;
+   const locator=eligibleReplayLocator(launch,track);
+   let chartDigest=null;
+   if(locator){
+    try{[chartDigest,locator.audioDigest]=await Promise.all([replayChartDigest(chart),replayAudioDigest(track)]);}
+    catch{chartDigest=null;}
+   }
+   if(ticket!==startGeneration||pendingPickerLaunch!==launch)return;
+   el('song-picker').hidden=true;clearPickerLoading();
+   wasm.reset();camera.reset();colors?.reset();pressed=0;inputOffset=Math.max(-500,Math.min(500,Number(el('offset').value)||0));
+   pausedInfo=null;++pauseGeneration;pauseFocus=0;pauseButtonHover=false;canvas.style.cursor='';pauseStatus.textContent='';practiceFade=null;
+   const noteTouch=tapEnabled&&tapLayout==='note';
+   const playPack=track?.packId&&packs.get(track.packId);
+   const localPackTitle=chart!==practice&&(playPack?.id==='original'||playPack?.sourceFormat==='rmpack-v1')&&typeof playPack.title==='string'?
+    playPack.title.replace(/[\u0000-\u001f\u007f]/g,' ').trim().slice(0,160):'';
+   currentPlay={noteTouch,song:launch.song??null,entry:launch.entry??null,recordKey:launch.recordKey??null,recordFallback:launch.recordFallback??null,
+    replayUnavailable:Boolean(locator&&!chartDigest),localPackTitle};
+   menuPreview.stop({keepBuffer:true});
+   const epoch=audio.currentTime;
+   activeBuffer=buffer??null;
+   const start=scheduleAttempt(epoch,chart===practice?0:skipIntroMs,ticket,sfxTiming.get(),true);
+   recordAttempt=chartDigest?{locator,recorder:createReplayRecorder({chartDigest,noteTouch,options:{
+    inputOffsetMs:inputOffset,skipMs:start.skipMs,skipBeforeMs:start.skipMs?chart.offset+start.skipMs:null,sfxOffsetMs:sfxTiming.get(),
+   }})}:null;
+   playEntryEpoch=chart!==practice&&!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches?epoch:null;
+   playerEpoch=performance.now();
+   recordingPlay=chart===practice||practiceMode!=='off'?null:launch.recordKey;
+   recordingFallback=recordingPlay?launch.recordFallback??null:null;
+   change('');setPhase('playing');clearHud();lastHUD='';
+   void beginOnlinePlay(currentPlay,locator,chartDigest);
+   // The playing phase exposes the canvas before its ResizeObserver runs.
+   syncCanvasGeometry();
+   frame();
+ }catch(e){if(ticket===startGeneration){leavePlay();change('再生できません: '+e.message);}}
+}
+function trackFor(song,packId=activePack,songIndex=songs.indexOf(song)){
+  const track=packTrackIdentity(packId,song,songIndex);
+  if(!track)return null;
+  const {row,audioAsset}=track;
+  const pack=packs.get(packId),approved=approvedAudio(packId,song.title);
+  const remote=pack?.remoteAudio?.[row]??audioAsset??approved?.asset;
+  return {...track,title:song.title,packId,packaged:pack?.packageMaps?.[row]?.media,embedded:pack?.embeddedAudio?.[row],remote:isScratchSoundAsset(remote)?remote:null,approved};
+}
+async function audioRecord(id){
+  if(songAudio.has(id))return songAudio.get(id);
+  const record=await readSongAudio(id).catch(()=>null);
+  if(isImportedPackId(trackPackId(id))&&!packs.has(trackPackId(id)))return null;
+  if(!songAudio.has(id))songAudio.set(id,record);
+  return songAudio.get(id);
+}
+// Keep one resolved/in-flight recording. Preview and game both use this path,
+// including the locally-assigned file and the fallback when it is unreadable.
+function discardTrackDecode(id,{pendingOnly=false}={}){
+ if(!trackDecode||trackDecode.id===id||pendingOnly&&trackDecode.complete)return;
+ const stale=trackDecode;trackDecode=null;stale.controller.abort();
+}
+function decodeTrack(track){
+ if(!track)return Promise.resolve(null);
+ if(trackDecode?.id===track.id)return trackDecode.promise;
+ discardTrackDecode();
+ const controller=new AbortController(),load={id:track.id,controller,promise:null,complete:false};
+ const {signal}=controller;
+ const owner=packs.get(track.packId),proof=recordingProofState(owner,track.id),epoch=proof?.epoch;
+ const check=()=>{if(signal.aborted)throw new DOMException('Audio selection changed','AbortError');};
+ const decode=async file=>{
+  check();
+  const buffer=await audio.decodeAudioData(await file.arrayBuffer());
+  check();
+  if(!(buffer.duration>0))throw Error('音源が空です。');
+  load.file=file;
+  if(proof&&!proof.token&&validatedSongRecordingBlob(file)){
+   // Share the already-owned positive decode and replay digest, with the
+   // vendor audio/override epoch captured before any async work began.
+   void replayAudioDigest(track).then(digest=>publishRecordingProof(owner,track,epoch,digest),()=>{});
+  }
+  return buffer;
+ };
+ load.promise=(async()=>{
+  const assigned=await audioRecord(track.id);check();
+  if(assigned&&!unreadableAudio.has(assigned)){
+   try{return await decode(assigned.file);}
+   catch(e){check();unreadableAudio.add(assigned);}
+  }
+  let recording;
+  if(track.packId==='original'){
+   recording=preparedCatalogue.audio.get(track.remote);
+   if(!recording)throw Error(preparedCatalogue.failures?.has(track.remote)?'公式Scratchの音源を取得できませんでした。この曲は再生できません。再読込で再試行できます。':'内蔵音源がありません。再読み込みしてください。');
+  }else if(track.packaged){
+   const {readPackagedAudio}=await import('./package-formats.mjs');
+   const archive=sessionPacks.get(track.packId)?.archive??await readPackArchive(track.packId);
+   recording=archive?await readPackagedAudio(archive,track.packaged,signal):null;
+   if(!recording)throw Error('Packageの音源が見つかりません。');
+  }else if(track.embedded){
+   const archive=sessionPacks.get(track.packId)?.archive??await readPackArchive(track.packId);
+   recording=archive?await readScratchAudio(archive,track.embedded):null;
+   if(!recording)throw Error('Packageの音源が見つかりません。');
+  }else if(track.remote){
+   recording=sessionPacks.get(track.packId)?.recordings.get(track.remote)??await readPackRecording(track.packId,track.remote);
+   if(!recording)throw Error('Packageの音源がありません。譜面を取り込み直してください。');
+  }else if(track.packId.startsWith('studio:')&&packs.get(track.packId)?.remoteAudio===undefined){
+   throw Error('旧形式のパックです。譜面を取り込み直してください。');
+  }else return null;
+  check();
+  return decode(recording);
+ })().then(buffer=>{
+  if(!buffer&&trackDecode===load)trackDecode=null;
+  load.complete=true;
+  return buffer;
+ }).catch(error=>{
+  if(trackDecode===load)trackDecode=null;
+  throw error;
+ });
+ trackDecode=load;
+ return load.promise;
+}
+async function renderAudioChoice(){
+  const track=settingsOrigin?.track;
+  const context=el('music-context'), actions=el('music-actions'), name=el('music-name'), remove=el('music-remove');
+  context.textContent=track?[track.title,settingsOrigin.trackSource].filter(Boolean).join(' · '):'曲を選んでから音源を指定';
+  actions.hidden=!track;name.textContent='';remove.hidden=true;
+  if(!track)return;
+  const record=await audioRecord(track.id);
+  if(phase!=='settings'||settingsOrigin?.track!==track)return;
+  name.textContent=record?(unreadableAudio.has(record)?'読み込めない音源: ':'')+record.name:(track.packaged?'Package収録音源':track.embedded?'SB3収録音源':(track.approved?.credit??(track.remote?'Scratchの原曲':'音源なし')));
+  remove.hidden=!record;
+}
+function pickerButton(label,action,level,detail){
+  const button=document.createElement('button');
+  if(level){
+    const badge=document.createElement('span');badge.className='pick-level';
+    const caption=document.createElement('span');caption.className='pick-level-caption';caption.textContent='LEVEL';
+    const value=document.createElement('strong');value.textContent=level;
+    badge.append(caption,value);button.append(badge);
+  }
+  const name=document.createElement('span');
+  name.className='pick-name';name.textContent=label;button.append(name);
+  if(detail){const sub=document.createElement('span');sub.className='pick-detail';sub.textContent=detail;button.append(sub);}
+  button.setAttribute?.('aria-label',[label,detail,level].filter(Boolean).join(' '));
+  button.addEventListener('click',action);
+  return button;
+}
+function showPicker(heading,buttons,step,from=phase,focusTarget=pickTitle){
+  ++selectionGeneration;
+  clearPickerLoading();
+  if(pickerEdit)pickerEdit.hidden=step==='packs';
+  change('');
+  pickTitle.textContent=heading;
+  pickList.setAttribute('aria-label',({packs:'Package一覧',songs:allOpen?'すべてのMap':'曲一覧',difficulty:'Map一覧'})[step]);
+  pickList.replaceChildren(...buttons);
+  pickList.scrollTop=0;
+  const isAll=step==='songs'&&allOpen;
+  el('song-picker').dataset.all=String(isAll);
+  pickerFilter.hidden=!isAll;pickerFilter.dataset.count=String(allFilter.size);
+  const sort=pickerSort[isAll?'all':step];
+  if(pickerSortType&&pickerSortOrder){
+   pickerSortType.hidden=pickerSortOrder.hidden=!sort;
+   if(sort){
+    pickerSortType.textContent=sort.type==='level'?'Lv':sort.type==='package'?'Package':sort.type;
+    pickerSortOrder.textContent=sort.order==='min'?'↑':'↓';
+    pickerSortType.setAttribute('aria-label','並び順の基準: '+({ID:'ID',level:'レベル',name:'名前',package:'Package'}[sort.type]));
+    pickerSortOrder.setAttribute('aria-label','並び順の方向: '+(sort.order==='min'?'昇順':'降順'));
+   }
+  }
+  const back=el('pick-back');
+  back.hidden=step==='packs';
+  back.setAttribute?.('aria-label',step==='songs'?'Package一覧に戻る':'戻る');
+  setPhase(step);
+  const picker=el('song-picker');picker.hidden=false;
+  beginPickerEntry?.(step,from);
+  focusPicker(focusTarget);
+}
+function focusPicker(target){
+  if(!beginPickerEntry?.deferFocus?.(target))target.focus();
+}
+function usePackageMapGlyphs(song){
+ const owner=activePack,pack=packs.get(owner);if(!pack?.packageMaps)return;
+ const map=pack.packageMaps[song?.charts?.[0]?.songRow];
+ if(!map?.entry||!map.glyphs.length){setImportedGlyphs();return;}
+ setImportedGlyphs(map.glyphs,{kind:'sb3',archive:async()=>{
+  const {readPackageMapArchive}=await import('./package-formats.mjs');
+  return readPackageMapArchive(sessionPacks.get(owner)?.archive??await readPackArchive(owner),map.entry);
+ }});
+}
+function showSongs(restoreSong,restoreChart=null,from=phase,focusTarget=pickTitle){
+  usePackageMapGlyphs(null);
+  browsing=null;
+  const rows=pickerSongRows(songs,pickerSort.songs);
+  const items=rows.map(({song,entry},chosen)=>{
+   const preview=()=>{if(phase==='songs')menuPreview.request(trackFor(song));};
+   const button=pickerButton(song.title,()=>{
+    if(phase!=='songs'||pendingPickerLaunch!==null||beginPickerEntry?.betweenBusy?.())return;
+    if(entry)return launchDifficulty(song,entry,chosen,'songs');
+    void ensureAudio().catch(()=>{});
+    preview();
+    const open=()=>showDifficulties(song);
+    if(!beginPickerEntry?.between?.('difficulty',chosen,open))open();
+   },entry?.level,entry?.difficulty);
+   button.dataset.editId=String(songs.indexOf(song)+1);
+   // Layout under a stationary pointer is not a new song selection.
+   button.addEventListener('pointermove',e=>{
+    if((e.pointerType==='mouse'||e.pointerType==='pen')&&!e.buttons)preview();
+   });
+   button.addEventListener('focus',()=>{if(button.matches(':focus-visible'))preview();});
+   return button;
+  });
+  if(editMode){
+   const add=pickerButton('+ 新しい曲',()=>{
+    if(phase!=='songs'||allOpen||pendingPickerLaunch!==null||beginPickerEntry?.betweenBusy?.())return;
+    const chart=blankEditorChart({title:'新しい曲'});
+    const blankSong={title:'新しい曲',charts:[chart]};
+    return launchChartEditor(blankSong,chart,'songs',{blank:true,title:'新しい曲'});
+   });
+   add.dataset.editId='add';items.push(add);
+  }
+  showPicker(packs.get(activePack)?.title??'曲を選ぶ',items,'songs',from,focusTarget);
+  const restored=rows.findIndex(row=>row.song===restoreSong&&(!restoreChart||row.entry===restoreChart));
+  if(restored>=0)focusPicker(items[restored]);
+}
+function currentAllGroups(){
+ const rows=pickerAllMapRows(packs,{...pickerSort.all,sources:allFilter});
+ const evidence=new Map(),seen=new Set();
+ for(const row of rows){
+  const key=pickerSongMapKey(row);if(seen.has(key))continue;seen.add(key);
+  const track=trackFor(row.song,row.packId,row.songIndex);
+  const token=track&&recordingProofs.get(packs.get(row.packId))?.get(track.id)?.token;
+  if(token)evidence.set(key,token);
+ }
+ return projectSongAudioGroups(rows,{evidenceByMap:evidence});
+}
+function rowStillPresent(row){
+ if(!row)return false;
+ const song=packs.get(row.packId)?.songs[row.songIndex];
+ return song===row.song&&song.charts.includes(row.entry);
+}
+function allGroupFor(groups,key){
+ return groups.find(group=>group.choices.some(row=>row.key===key));
+}
+function previewOnChoice(button,preview){
+ button.addEventListener('pointermove',event=>{
+  if((event.pointerType==='mouse'||event.pointerType==='pen')&&!event.buttons)preview();
+ });
+ button.addEventListener('focus',()=>{if(button.matches(':focus-visible'))preview();});
+ return button;
+}
+function allListingButtons(groups){
+ const items=groups.map((group,chosen)=>{
+  const row=group.choices[0],title=group.title??row.song.title;
+  const open=()=>{
+   if(!allOpen||phase!=='songs'||filterDialog.open||pendingPickerLaunch||beginPickerEntry?.betweenBusy?.())return;
+   rememberAll();
+   if(!group.choices.some(choice=>choice.key===allKey))allKey=row.key;
+   void ensureAudio().catch(()=>{});
+   const changeGroup=()=>showAllGroup(group);
+   if(!beginPickerEntry?.between?.('difficulty',chosen,changeGroup))changeGroup();
+  };
+  const source=group.verifiedSameRecording
+   ?group.maps.length+' Maps · '+new Set(group.maps.map(map=>map.packId)).size+' Packages'
+   :row.sourceLabel;
+  const button=pickerButton(title,open,null,source+' · '+group.choices.length+' 難易度');
+  button.dataset.mapKey=row.key;button.dataset.groupKey=group.key;
+  button.dataset.groupSummary=source+' · '+group.choices.length+' 難易度';
+  button.dataset.editId=String(chosen+1);
+  renderedAllRows.set(button,group);
+  return previewOnChoice(button,()=>{if(phase==='songs'&&allOpen)menuPreview.request(trackFor(row.song,row.packId,row.songIndex));});
+ });
+ if(editMode){
+  const add=pickerButton('+ 新しい曲',()=>{
+   if(phase!=='songs'||!allOpen||filterDialog.open||pendingPickerLaunch||beginPickerEntry?.betweenBusy?.())return;
+   const chart=blankEditorChart({title:'新しい曲'});
+   return launchChartEditor({title:'新しい曲',charts:[chart]},chart,'songs',{blank:true,title:'新しい曲'});
+  });
+  add.dataset.editId='add';items.push(add);
+ }
+ return items;
+}
+function showAll(from=phase,trigger=null){
+ allOpen=true;allGroup=null;allChoice=null;browsing=null;groupedChoices.clear();
+ allPointers.clear();
+ setImportedGlyphs();
+ const groups=currentAllGroups(),restored=allGroupFor(groups,allKey);
+ renderedAllRows=new Map();
+ const items=allListingButtons(groups);
+ const focus=items.find(button=>renderedAllRows.get(button)===restored&&restored);
+ showPicker('ALL',items,'songs',from,trigger??focus??pickTitle);
+ pickList.scrollTop=allScroll;
+ if(!items.length)change('条件に一致するMapがありません。');
+}
+function refreshAllRecordingGroups(){
+ if(listingProofRefresh!==null||!allOpen||phase!=='songs'||filterDialog.open||pendingPickerLaunch||allPointers.size)return;
+ listingProofRefresh=requestAnimationFrame(()=>{
+  listingProofRefresh=null;
+  if(!allOpen||phase!=='songs'||filterDialog.open||pendingPickerLaunch||allPointers.size||
+   editorOpening?.generation===selectionGeneration)return;
+  if(beginPickerEntry?.betweenBusy?.()||el('song-picker').classList.contains('pick-entering')){
+   refreshAllRecordingGroups();return;
+  }
+  const groups=currentAllGroups(),prior=[...renderedAllRows.values()];
+  if(groups.length===prior.length&&groups.every((group,index)=>group.key===prior[index].key&&
+   group.choices.length===prior[index].choices.length&&group.choices.every((row,i)=>row.key===prior[index].choices[i].key)))return;
+  const first=[...renderedAllRows].find(([button])=>button.offsetTop+button.offsetHeight>pickList.scrollTop);
+  const topKey=first?.[1].choices[0].key,offset=first?pickList.scrollTop-first[0].offsetTop:0;
+  const focusGroup=renderedAllRows.get(document.activeElement),focusKey=focusGroup?.choices.some(row=>row.key===allKey)
+   ?allKey:focusGroup?.choices[0].key;
+  const addFocused=document.activeElement?.dataset.editId==='add'&&pickList.contains(document.activeElement);
+  renderedAllRows=new Map();
+  const items=allListingButtons(groups);
+  pickList.replaceChildren(...items);
+  const anchor=items.find(button=>renderedAllRows.get(button)?.choices.some(row=>row.key===topKey));
+  pickList.scrollTop=anchor?anchor.offsetTop+offset:allScroll;
+  allScroll=pickList.scrollTop;
+  if(focusKey||addFocused){
+   const focus=items.find(button=>addFocused?button.dataset.editId==='add':renderedAllRows.get(button)?.choices.some(row=>row.key===focusKey));
+   (focus??pickTitle).focus({preventScroll:true});
+  }
+ });
+}
+function allChoiceSource(row,group){
+ const pack=packs.get(row.packId);
+ const author=typeof row.entry.author==='string'&&row.entry.author.trim()?'譜面 '+row.entry.author:'';
+ const artist=typeof row.entry.artist==='string'&&row.entry.artist.trim()?'曲 '+row.entry.artist:'';
+ const version=pack?.sourceVersion?'版 '+pack.sourceVersion:'';
+ return {source:[row.sourceLabel,version].filter(Boolean).join(' · '),
+  byline:[group.titles.length>1?row.song.title:'',author,artist,pack?.sourceUploader?'投稿 '+pack.sourceUploader:''].filter(Boolean).join(' · ')};
+}
+function showAllGroup(group,from=phase,focusTarget=null){
+ const filters=pickerSort.difficulty;
+ const rows=group.choices.filter(rowStillPresent);
+ if(!rows.length){showAll(from);return;}
+ setImportedGlyphs();
+ allGroup=group;browsing=null;allChoice=rows.find(row=>row.key===allKey)??rows[0];allKey=allChoice.key;
+ // Sort only difficulty choices; stable ties retain their original Pack order.
+ const sorted=filters.type==='ID'?(filters.order==='max'?[...rows].reverse():rows):[...rows].sort((a,b)=>{
+  const value=row=>{const text=filters.type==='level'?row.entry.level:row.entry.sortDifficulty??row.entry.difficulty;return String(text??'');};
+  return comparePickerSort(value(a),value(b))*(filters.order==='max'?-1:1);
+ });
+ groupedChoices=new Map();
+ const items=sorted.map((row,index)=>{
+  const choice=()=>{
+   if(phase!=='difficulty'||allGroup!==group||pendingPickerLaunch!==null||beginPickerEntry?.betweenBusy?.()||!rowStillPresent(row))return;
+   allChoice=row;allKey=row.key;
+   if(!activatePack(row.packId))return;
+   return launchDifficulty(row.song,row.entry,index);
+  };
+  const {source,byline}=allChoiceSource(row,group);
+  const button=pickerButton(row.entry.difficulty,choice,row.entry.level,[source,byline].filter(Boolean).join(' · '));
+  button.dataset.groupSource=source;button.dataset.groupByline=byline;button.dataset.mapKey=row.key;
+  button.dataset.editId=String(row.song.charts.indexOf(row.entry)+1);
+  groupedChoices.set(button,row);
+  readDifficultyRecord(button,row.song,row.entry,row.packId);
+  return previewOnChoice(button,()=>{
+   if(phase==='difficulty'&&allGroup===group){
+    allChoice=row;menuPreview.request(trackFor(row.song,row.packId,row.songIndex));
+   }
+  });
+ });
+ const active=items.find(button=>button.dataset.mapKey===allKey);
+ const scroll=from===null&&phase==='difficulty'?pickList.scrollTop:0;
+ showPicker(group.title??rows[0].song.title,items,'difficulty',from,focusTarget??active??pickTitle);
+ pickList.scrollTop=scroll;
+ if(active&&!focusTarget&&(active.offsetTop<pickList.scrollTop||active.offsetTop+active.offsetHeight>pickList.scrollTop+pickList.clientHeight))
+  pickList.scrollTop=Math.max(0,active.offsetTop-active.offsetHeight);
+ menuPreview.request(trackFor(allChoice.song,allChoice.packId,allChoice.songIndex));
+ menuPreview.prepare();
+}
+function restoreAllSelection(from){
+ if(allGroup){
+  const group=allGroupFor(currentAllGroups(),allKey);
+  if(group){showAllGroup(group,from);return;}
+ }
+ showAll(from);
+}
+function openAllFilter(){
+ if(!allOpen||phase!=='songs'||filterDialog.open||pendingPickerLaunch||beginPickerEntry?.betweenBusy?.())return;
+ const available=[...packs.values()].filter(pack=>packageKey(pack)!==UNPACKAGED).map(pack=>[pack.id,pack.title]);
+ available.push([UNPACKAGED,'Unpackaged']);
+ filterOptions.replaceChildren(...available.map(([key,title])=>{
+  const label=document.createElement('label'),input=document.createElement('input');
+  input.type='checkbox';input.checked=allFilter.has(key);input.sourceKey=key;
+  label.append(input,document.createTextNode(title));return label;
+ }));
+ rememberAll();filterDialog.showModal();
+ filterOptions.querySelector('input')?.focus({preventScroll:true});
+}
+pickerFilter.addEventListener('click',openAllFilter);
+filterDialog.addEventListener('submit',event=>{
+ event.preventDefault();
+ const applied=event.submitter?.value==='apply';
+ if(applied){
+  allFilter.clear();
+  for(const option of filterOptions.querySelectorAll('input:checked'))allFilter.add(option.sourceKey);
+  if(allKey&&!pickerAllMapRows(packs,{...pickerSort.all,sources:allFilter}).some(row=>row.key===allKey)){
+    allKey=null;allScroll=0;
+  }
+ }
+ filterDialog.close(applied?'apply':'cancel');
+ if(applied)showAll(null,pickerFilter);
+});
+filterDialog.addEventListener('close',()=>{
+ if(filterDialog.returnValue!=='apply'){pickerFilter.focus({preventScroll:true});refreshAllRecordingGroups();}
+ filterDialog.returnValue='';
+});
+el('picker-filter-clear').addEventListener('click',()=>{
+ for(const option of filterOptions.querySelectorAll('input:checked'))option.checked=false;
+});
+function recordKeysOf(song,entry,packId=activePack){
+  const originalRevision=packId==='original'?originalCatalogue.revision:null;
+  const edited=Boolean(packs.get(packId)?.edited);
+  const key=playRecordKey(packId,song,entry,originalRevision,{edited});
+  const fallback=edited?playRecordKey(packId,song,entry,originalRevision):null;
+  return {key,fallback};
+}
+function recordKeyOf(song,entry){return recordKeysOf(song,entry).key;}
+function readDifficultyRecord(button,song,entry,packId=activePack){
+  const {key,fallback}=recordKeysOf(song,entry,packId);
+  if(!key)return button;
+  const data=readPlayRecord(key,undefined,fallback);
+  const just=justDisplayEnabled&&data?.just!=null?data.just.toFixed(2)+'%':null;
+  button.dataset.record=data?`${data.best} ${data.rank} · ${data.plays}回`+(just?` · Just ${just}`:''):'NODATA';
+  button.setAttribute('aria-description',data?`ハイスコア ${data.best}、ランク ${data.rank}、プレイ回数 ${data.plays}回`+(just?`、Just% ${just}`:''):'プレイ記録なし');
+  if(packId==='original'&&preparedCatalogue.failures?.has(trackFor(song,packId)?.remote)){
+   button.dataset.audioUnavailable='true';
+   button.setAttribute('aria-description','公式Scratchの音源が取得できませんでした。譜面は確認できます。');
+  }else delete button.dataset.audioUnavailable;
+  return button;
+}
+function refreshRecordLabels(){
+  if(phase==='difficulty'&&allOpen&&allGroup){
+   for(const [button,row] of groupedChoices)readDifficultyRecord(button,row.song,row.entry,row.packId);
+   return;
+  }
+  if(!browsing)return;
+  const rows=pickerDifficultyRows(browsing,pickerSort.difficulty);
+  for(const button of pickList.children){
+    const index=Number(button.dataset?.editId)-1;
+    if(rows[index])readDifficultyRecord(button,browsing,rows[index]);
+  }
+}
+function showDifficulties(song,replayChart=null,replay=phase==='idle',from=replayChart?'player':phase,focusTarget=pickTitle){
+  browsing=song;
+  usePackageMapGlyphs(song);
+  menuPreview.request(trackFor(song),{replay});
+  const rows=pickerDifficultyRows(song,pickerSort.difficulty);
+  const items=rows.map((c,i)=>{
+    const button=pickerButton(c.difficulty,()=>{
+      if(phase!=='difficulty'||browsing!==song||pendingPickerLaunch!==null||beginPickerEntry?.betweenBusy?.())return;
+      return launchDifficulty(song,c,i);
+    },c.level);
+    button.dataset.editId=String(song.charts.indexOf(c)+1);
+    return readDifficultyRecord(button,song,c);
+  });
+  if(editMode&&browsing===song){
+   const base=song.charts[0]??{};
+   const add=pickerButton('+ 難易度を追加',()=>{
+    if(phase!=='difficulty'||browsing!==song||pendingPickerLaunch!==null||beginPickerEntry?.betweenBusy?.())return;
+    const chart=blankEditorChart({title:song.title,difficulty:'NEW LEVEL',level:'1',bpm:base.bpm,offset:base.offset,songRow:base.songRow});
+    return launchChartEditor(song,chart,'difficulty',{title:song.title,fresh:true});
+   });
+   add.dataset.editId='add';items.push(add);
+  }
+  showPicker(song.title,items,'difficulty',from,focusTarget);
+  menuPreview.prepare();
+   const restored=rows.findIndex(entry=>entry===replayChart||(Number.isSafeInteger(entry.originalId)&&preparedCatalogue.charts.get(entry.originalId)===replayChart));
+  if(restored>=0&&!beginPickerEntry?.deferFocus?.(items[restored]))items[restored].focus({preventScroll:true});
+}
+function sortPicker(kind,button){
+  const route=phase==='songs'&&allOpen?'all':phase;
+  const sort=pickerSort[route];
+  if(!sort||pendingPickerLaunch||beginPickerEntry?.betweenBusy?.())return;
+  if(kind==='type')sort.type=nextPickerSortType(route,sort.type);
+  else sort.order=sort.order==='min'?'max':'min';
+  if(route==='all'){rememberAll();showAll(null,button);}
+  else if(phase==='songs')showSongs(null,null,null,button);
+  else if(allOpen&&allGroup)showAllGroup(allGroup,null,button);
+  else if(browsing)showDifficulties(browsing,null,false,null,button);
+}
+pickerSortType?.addEventListener('click',()=>sortPicker('type',pickerSortType));
+pickerSortOrder?.addEventListener('click',()=>sortPicker('order',pickerSortOrder));
+function leavePicker(){
+  ++selectionGeneration;
+  clearPickerLoading();
+  change('');el('song-picker').hidden=true;
+  setPhase('idle');
+}
+function pickerBack(){
+  if(phase==='songs'){
+    if(allOpen)rememberAll();
+    const open=()=>showPacks(allOpen?null:activePack,{focusAll:allOpen});
+    if(!beginPickerEntry?.between?.('packs',null,open))open();
+    return;
+  }
+  if(phase==='difficulty'){
+    const song=browsing,open=()=>allOpen&&allGroup?showAll():showSongs(song);
+    if(pendingPickerLaunch||!beginPickerEntry?.between?.('songs',null,open))open();
+  }
+}
+function selectDifficulty(song,c){
+  selectedSong=song;
+  selectedTrack=trackFor(song);
+  leavePicker();
+  routeChart(c);
+}
+el('pick-back').addEventListener('click',pickerBack);
+function activatePack(id){
+  const pack=packs.get(id);
+  if(!pack)return;
+  if(activePack!==id)menuPreview.stop();
+  activePack=id;songs=pack.songs;
+  const options=id.startsWith('local:')&&pack.localGlyphs?
+   {kind:'sb3',archive:()=>sessionPacks.get(id)?.archive??readPackArchive(id)}:pack.preparedGlyphs?
+   {kind:'stored',read:()=>sessionPacks.get(id)?.glyphs??readPackGlyphs(id)}:{kind:'none'};
+  setImportedGlyphs(pack.glyphs,options);
+  return pack;
+}
+function choosePack(id){
+  const pack=packs.get(id);
+  if(!pack)return;
+  if(packageKey(pack)===UNPACKAGED){
+   if(allFilter.size&&!allFilter.has(UNPACKAGED))allFilter.clear();
+   const row=pickerAllMapRows(packs,{...pickerSort.all,sources:allFilter}).find(row=>row.packId===id);
+   allKey=row?.key??null;allScroll=0;showAll();return;
+  }
+  allOpen=false;allGroup=null;allChoice=null;
+  if(!activatePack(id))return;
+  showSongs();
+  if(id.startsWith('studio:')&&pack.glyphs?.length&&!pack.preparedGlyphs)
+   change('旧形式のフォントデータはPackageを取り込み直すと使えます。');
+}
+function showPacks(restorePack=null,{focusAdd=false,focusAll=false}={}){
+  if(phase==='settings')closeSettings(false);
+  allOpen=false;allGroup=null;allChoice=null;
+  menuPreview.stop();
+  setImportedGlyphs();
+  const rows=[...packs].filter(([,pack])=>packageKey(pack)!==UNPACKAGED);
+  const all=pickerButton('ALL',()=>{
+    if(phase!=='packs')return;
+    const open=()=>showAll();
+    if(!beginPickerEntry?.between?.('songs',0,open))open();
+  });
+  const add=pickerButton('Manage Package',()=>{if(phase==='packs')beatmapImport?.open();});
+  const buttons=rows.map(([id,pack],index)=>pickerButton(pack.title,()=>{
+    if(phase!=='packs')return;
+    const open=()=>choosePack(id);
+    if(!beginPickerEntry?.between?.('songs',index+2,open))open();
+  }));
+  showPicker('Package一覧',[all,add,...buttons],'packs');
+  const restored=rows.findIndex(([id])=>id===restorePack);
+  if(focusAll)focusPicker(all);
+  else if(focusAdd)focusPicker(add);
+  else if(restored>=0)focusPicker(buttons[restored]);
+}
+async function load(parsed,label,id=label,file,job,{remoteProject=null,wantedMap=null,freshLocal=false,ephemeral=false}={}){
+  if(!parsed?.charts?.length)throw Error('対応する4キーMapがありません。');
+  const isCurrent=()=>!job||job.current();
+  const nativeMods=parsed.nativeMods??[];
+  const exactRelease=wantedMap?.source==='ne'&&['rlpack','rlmap'].includes(wantedMap.format)&&relayRevision(wantedMap.revision)&&
+    rankReleaseSelection({itemId:wantedMap.id,itemVersion:wantedMap.version,ordinal:0});
+  const charts=nativeMods.length||exactRelease?parsed.charts.map((chart,index)=>({...chart,
+    ...(nativeMods.length?{nativeSourceIndex:index}:{}),...(exactRelease?{publicSourceOrdinal:index}:{})})):parsed.charts;
+  const sourceFormat=parsed.packageFormat==='ndnt-audio-v1'?'ndnt-audio-v1':parsed.packageFormat==='rmpack'?'rmpack-v1':parsed.packageFormat==='legacy'?'legacy-zip':
+   file?.name.toLowerCase().endsWith('.rlmap')?(parsed.nativeArchive?'rlmap-v2':'rlmap-v1'):
+   file?.name.toLowerCase().endsWith('.sb3')?'sb3':'scratch-studio';
+  const sourceKind=sourceFormat.startsWith('rlmap')||sourceFormat==='ndnt-audio-v1'?'standalone-map':'package';
+  const pack={id,title:label,songs:groupSongs(charts),glyphs:parsed.glyphs??[],modRefsKnown:true,nativeMods,sourceKind,sourceFormat};
+  if(parsed.scratchSource)pack.scratchSource=parsed.scratchSource;
+  if(exactRelease)pack.publicRelease={itemId:exactRelease.itemId,itemVersion:exactRelease.itemVersion,assetRevision:wantedMap.revision};
+  const edition=wantedMap?.source==='ne'?wantedMap.version:null;
+  const uploader=wantedMap?.author;
+  if(typeof edition==='string'&&edition.trim())pack.sourceVersion=edition;
+  if(typeof uploader==='string'&&uploader.trim())pack.sourceUploader=uploader;
+  const wantedSong=wantedMap?relayMapSong(pack.songs,wantedMap):null;
+  if(parsed.packageFormat)pack.packageMaps=parsed.maps;
+  const localArchive=id.startsWith('local:')&&Boolean(file?.name.toLowerCase().endsWith('.sb3')||parsed.nativeArchive);
+  if(localArchive&&pack.glyphs.length)pack.localGlyphs=true;
+  const archive=parsed.packageFormat||localArchive&&(pack.localGlyphs||nativeMods.length||Object.keys(parsed.embeddedAudio??{}).length)?file:null;
+  const remote=remoteProject!==null;
+  if(archive)pack.embeddedAudio=parsed.embeddedAudio;
+  if(remote)pack.remoteAudio=parsed.embeddedAudio;
+  const glyphPlan=remote?studioGlyphPlan(pack.glyphs):[];
+  const {recordings,validated,total,done}=parsed.packageFormat?
+   await preparePackageAudio(parsed,archive,{job}):
+   await preparePackAudio(parsed,{archive,remoteProject,builtin:preparedCatalogue.audio,job,extra:glyphPlan.length});
+  const {files:glyphs,missing:missingGlyphs}=await prepareStudioGlyphs(glyphPlan,{projectId:remoteProject,job,done,total});
+  if(remote){
+   pack.preparedGlyphs=true;
+   // Keep only known good refs so warming/editing the stored pack never fetches a
+   // failed resource. Its characters naturally use the normal local font chain.
+   pack.glyphs=pack.glyphs.filter(([,id])=>!missingGlyphs.has(id));
+  }
+  if(!isCurrent())return;
+  let persisted=false;
+  if(!ephemeral)try{await savePack(pack,archive,{recordings,glyphs,signal:job?.signal});persisted=true;}
+  catch{}
+  if(!isCurrent())return;
+  if(persisted)sessionPacks.delete(id);
+  else sessionPacks.set(id,{archive,recordings,glyphs});
+  job?.progress(total,total);
+  if(phase==='nyaddon')beatmapImport?.close();
+  if(phase==='settings')closeSettings(false);
+  if(trackPackId(trackDecode?.id)===id)discardTrackDecode();
+  packs.set(id,pack);
+  rememberImportedRecordings(pack,validated,{freshLocal});
+  allGroup=null;allChoice=null;
+  menuPreview.stop();
+  selectDifficulty(null,practice);
+  if(wantedSong){
+   allOpen=false;activatePack(id);showDifficulties(wantedSong,null,false,'songs');
+  }else choosePack(id);
+  const message=persisted?`${label}: Map ${parsed.charts.length}件。${parsed.mods.length?' Mod検出: '+parsed.mods.length+'件（未実行）。':''}`:
+    ephemeral?'この公開版は今回のプレイで利用できます。':'このPackageは今回だけ利用できます。端末への保存に失敗しました。';
+  const eventWarnings=parsed.scratchSource?.eventWarnings?.total??0;
+  change(message+(eventWarnings?' 読み飛ばした未対応または不正なイベント '+eventWarnings+' 件。':'')+(missingGlyphs.size?' 読み込めなかったフォント画像 '+missingGlyphs.size+' 件は代替フォントで表示します。':''));
+}
+el('project').addEventListener('change',async e=>{
+ const file=e.target.files?.[0];e.target.value='';if(!file)return;
+ const job=phase==='nyaddon'?beatmapImport?.startFile():null;
+ if(phase==='nyaddon'&&!job)return;
+ const req=++importRequest,isCurrent=()=>req===importRequest&&(!job||job.current());
+ try{
+  const suffix=file.name.toLowerCase();
+  let parsed,label=file.name;
+  if(suffix.endsWith('.rlmap')){
+   parsed=await readRustLaserMap(file);label=parsed.title;
+  }else if(suffix.endsWith('.sb3')){
+   const project=JSON.parse(await projectText(file));
+   parsed={...parseProject(project),glyphs:importedGlyphsFrom(project)};
+  }else if(suffix.endsWith('.rmpack')||suffix.endsWith('.rlpack')||suffix.endsWith('.zip')){
+   const {readBeatmapPackage}=await import('./package-formats.mjs');
+   parsed=await readBeatmapPackage(file,{signal:job?.signal});label=parsed.title;
+  }else throw Error('.rlmap、.rmpack、.rlpack、.zip、.sb3 のいずれかを選んでください。');
+  if(isCurrent())await load(parsed,label,'local:'+(globalThis.crypto?.randomUUID?.()??Date.now()+':'+req),file,job,{freshLocal:true});
+ }catch(error){
+  if(isCurrent()){if(job)job.fail(error.message);else change(error.message);}
+ }
+});
+el('music').addEventListener('change',async e=>{
+ const file=e.target.files?.[0],track=settingsOrigin?.track;
+ e.target.value='';
+ if(!file||!track)return;
+ if(!file.size||file.size>64*1024*1024){change('64 MB以下の音源を選んでください。');return;}
+ const record={name:file.name,file};
+ songAudio.set(track.id,record);
+ invalidateRecordingProof(track);
+ menuPreview.invalidate(track);
+ void renderAudioChoice();
+ try{await saveSongAudio(track.id,file);}
+ catch{if(phase==='settings'&&settingsOrigin?.track===track&&songAudio.get(track.id)===record)
+  change('端末に保存できず、今回だけ利用できます。');}
+});
+el('music-remove').addEventListener('click',async()=>{
+ const track=settingsOrigin?.track;
+ if(!track)return;
+ const prior=songAudio.get(track.id);
+ songAudio.set(track.id,null);
+ invalidateRecordingProof(track);
+ menuPreview.invalidate(track);
+ void renderAudioChoice();
+ try{await removeSongAudio(track.id);}
+ catch{if(songAudio.get(track.id)===null){
+  songAudio.set(track.id,prior??null);
+  invalidateRecordingProof(track);
+  menuPreview.invalidate(track);
+  if(phase==='settings'&&settingsOrigin?.track===track){void renderAudioChoice();change('音源を外せませんでした。');}
+ }}
+});
+async function getJson(url,limit,timeout=15000,{signal,expectedDigest,...options}={}){
+ if(expectedDigest!==undefined&&!relayRevision(expectedDigest))throw Error('譜面の版情報が無効です。');
+ const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),timeout);
+ const abort=()=>controller.abort(signal.reason);
+ if(signal?.aborted)abort();else signal?.addEventListener('abort',abort,{once:true});
+ try{
+ const r=await fetch(url,{...options,signal:controller.signal});if(!r.ok)throw Object.assign(Error(`接続エラー (${r.status})`),{status:r.status});
+ const rd=r.body.getReader();const d=new TextDecoder();let size=0,text='';
+ const raw=expectedDigest===undefined?null:[];
+ try{
+  for(;;){const a=await rd.read();if(a.done)break;size+=a.value.length;if(size>limit){await rd.cancel();throw Error('データが大きすぎます。')}if(raw)raw.push(a.value);else text+=d.decode(a.value,{stream:true});}
+ }finally{rd.releaseLock();}
+ if(raw){const blob=new Blob(raw);await verifyRelayRevision(blob,expectedDigest,controller.signal);return JSON.parse(await blob.text());}
+ return JSON.parse(text+d.decode());
+ }finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);}
+}
+async function readOriginalCatalogue(entries,signal){
+ if(!entries.length)return []; // Empty source index (e.g. portable test mount) needs no catalogue fetch.
+ const revision=originalCatalogue.revision,key=catalogueDownloadKey(revision);
+ const valid=scores=>Array.isArray(scores)&&scores.length===entries.length&&entries.every((entry,i)=>{
+  const score=scores[i];
+  return entry.originalId===i&&score?.notes?.length&&score.title===entry.title&&score.difficulty===entry.difficulty&&
+   score.bpm===entry.bpm&&score.offset===entry.offset&&score.songRow===entry.songRow&&score.catalogueRevision===revision;
+ });
+ const saved=await readDownloaded(key,signal,5000);
+ if(saved){
+  try{
+   const scores=JSON.parse(new TextDecoder().decode(saved));
+   if(valid(scores))return scores;
+  }catch{} // An unreadable stored catalogue is an ordinary cache miss.
+ }
+ const scores=await getJson(new URL('./api/original-catalogue',import.meta.url).href,projectLimit,12000,{cache:'no-cache',signal});
+ if(!valid(scores))throw Error('内蔵Mapデータを読み込めません。');
+ const bytes=new TextEncoder().encode(JSON.stringify(scores)).buffer;
+ await rememberDownloaded(key,bytes,signal);
+ return scores;
+}
+function setEditMode(value){
+ editMode=Boolean(value);pickerEdit?.setAttribute('aria-pressed',String(editMode));
+}
+pickerEdit?.addEventListener('click',()=>{
+ if((phase==='songs'||phase==='difficulty')&&editorOpening?.generation!==selectionGeneration&&!pendingPickerLaunch&&!beginPickerEntry?.betweenBusy?.()){
+  setEditMode(!editMode);
+  if(phase==='songs'&&!allOpen)showSongs(null,null,null,pickerEdit);
+  else if(phase==='songs'&&allOpen)showAll(null,pickerEdit);
+  else if(phase==='difficulty'&&allOpen&&allGroup)showAllGroup(allGroup,null,pickerEdit);
+  else if(phase==='difficulty'&&browsing)showDifficulties(browsing,null,false,null,pickerEdit);
+ }
+});
+// Original OPTION.skipMs and PRACTICE live in the game menu. Their visible
+// drawing is on the picker Canvas; these native controls are the input layer.
+function renderPracticeOptions(){
+ if(pickerPractice){
+  pickerPractice.dataset.mode=practiceMode;
+  pickerPractice.textContent='PRACTICE '+PRACTICE_LABELS[practiceMode];
+  pickerPractice.setAttribute('aria-pressed',String(practiceMode!=='off'));
+  pickerPractice.setAttribute('aria-label',`PRACTICE：${practiceMode==='off'?'オフ':practiceMode==='fc'?'FC（MISSで即リスタート）':'AJ（JUST以外で即リスタート）'}`);
+ }
+ if(pickerSkipIntro){pickerSkipIntro.value=String(skipIntroMs/1000);pickerSkipIntro.setAttribute('aria-label',`SKIP INTRO ${skipIntroMs/1000}秒（曲の先頭からスキップする秒数）`);}
+}
+pickerPractice?.addEventListener('click',()=>{
+ if(phase!=='songs'&&phase!=='difficulty')return;
+ practiceMode=cyclePracticeMode(practiceMode);
+ writePracticeMode(globalThis.localStorage,practiceMode);
+ renderPracticeOptions();
+});
+pickerSkipIntro?.addEventListener('input',()=>{
+ const seconds=normalizeSkipIntroSeconds(pickerSkipIntro.value===''?0:pickerSkipIntro.value);
+ skipIntroMs=seconds*1000;
+ writeSkipIntroMs(globalThis.localStorage,skipIntroMs);
+});
+pickerSkipIntro?.addEventListener('change',()=>{
+ const seconds=normalizeSkipIntroSeconds(pickerSkipIntro.value);
+ skipIntroMs=seconds*1000;
+ pickerSkipIntro.value=String(seconds);
+ writeSkipIntroMs(globalThis.localStorage,skipIntroMs);
+ pickerSkipIntro.setAttribute('aria-label',`SKIP INTRO ${seconds}秒（曲の先頭からスキップする秒数）`);
+});
+pickerSkipIntro?.addEventListener('keydown',e=>{
+ if(e.code==='Escape'||e.code==='Enter'){e.preventDefault();e.stopPropagation();pickerSkipIntro.blur();}
+});
+renderPracticeOptions();
+function resolvedEditorScore(entry){
+ return Number.isSafeInteger(entry.originalId)?preparedCatalogue.charts.get(entry.originalId):entry;
+}
+// Check the bytes with the same decoder that will play the editor copy.
+async function validateEditorRecording(file){
+ if(!file.size||file.size>64*1024*1024)throw Error('64 MB以下の音源を選んでください。');
+ // decodeAudioData can decode while suspended; don't start menu audio from input.change.
+ if(!audio)await ensureAudio();
+ let decoded;
+ try{decoded=await audio.decodeAudioData(await file.arrayBuffer());}
+ catch{throw Error('この音源を読み込めませんでした。');}
+ if(!(decoded.duration>0))throw Error('音源が空です。');
+}
+function blankEditorChart(base={}){
+ return {title:base.title??'新しい曲',difficulty:base.difficulty??'NORMAL',level:base.level??'1',
+  bpm:Number.isFinite(base.bpm)?base.bpm:120,offset:Number.isFinite(base.offset)?base.offset:0,
+  songRow:Number.isSafeInteger(base.songRow)?base.songRow:0,
+  notes:[],tempo:[],speed:[],colors:[],camera:[],guides:[],edges:[],missingLinks:0};
+}
+async function launchChartEditor(song,entry,origin,options={}){
+ if(editorOpening?.generation===selectionGeneration)return;
+ const baseId=activePack,basePack=packs.get(baseId);
+ const blankStart=Boolean(options.blank);
+ if((privateSitePreview||publicPlaytest)&&baseId==='original'&&!blankStart&&(privateSitePreview||Boolean(previewLocal?.(trackFor(song)?.remote)))){
+  change('試遊版の収録曲はプレイ専用です。Editは読み込んだMapでお試しください。');return;
+ }
+ let draftTrack=blankStart?null:trackFor(song);
+ const job={generation:selectionGeneration};editorOpening=job;
+ pickList.setAttribute('aria-busy','true');
+ change('Mapを読み込み中…');
+ try{
+  const [{mountChartEditor},score,priorRecording]=await Promise.all([
+    import('./editor-stage.mjs'),resolvedEditorScore(entry),draftTrack?audioRecord(draftTrack.id):null,
+  ]);
+  const currentEditor=()=>job.generation===selectionGeneration&&phase===origin&&packs.get(baseId)===basePack;
+  if(!currentEditor())return;
+  let source=score;
+  const packageMap=blankStart?null:basePack.packageMaps?.[score?.songRow];
+  const ownedArchive=()=>sessionPacks.get(baseId)?.archive??readPackArchive(baseId);
+  if(score&&!blankStart&&(Number.isSafeInteger(score.nativeSourceIndex)||packageMap?.modSources.length)){
+   const sources=packageMap?.modSources??(basePack.nativeMods??[]).filter(mod=>mod.chartIndex===score.nativeSourceIndex);
+   let archive=sources.length?await ownedArchive():null;
+   if(archive&&packageMap?.entry)archive=await (await import('./package-formats.mjs')).readPackageMapArchive(archive,packageMap.entry);
+   const modSources=[];
+   if(sources.length){
+    const {readModSource}=await import('./mod-sources.mjs');
+    for(const {id,name,language,entry:member} of sources){
+     const bytes=archive?await readNativeModMember(archive,member):null;
+     if(!bytes)throw Error('この譜面のModソースを読み込めません。');
+     // Stored archives keep their exact bytes even when outside the safe subset.
+     modSources.push(await readModSource(language,new File([bytes],name),id,{rejectUnsupported:false}));
+    }
+   }
+   source={...score};delete source.nativeSourceIndex;
+   if(modSources.length)source.modSources=modSources;
+  }
+  if(!currentEditor())return;
+  const modRefsKnown=baseId==='original'||basePack.modRefsKnown===true;
+  chartEditor??=mountChartEditor(el('chart-editor'));
+  if(!source)throw Error('編集できる譜面がありません。');
+  clearInput();menuPreview.stop();change('');
+  usePackageMapGlyphs(blankStart?null:song);
+  el('song-picker').hidden=true;setPhase('editor');
+  let saved=blankStart||options.fresh?false:Boolean(basePack.edited),destination=saved?basePack:null,closed=false;
+  let forkId=saved?baseId:'local:edit:'+(globalThis.crypto?.randomUUID?.()??String(Date.now()+Math.random()));
+  let draftSongTitle=blankStart?(options.title??song.title):song.title;
+  let blankDraft=blankStart,prior=draftTrack?priorRecording:null;
+  const defaultRecordingName=()=>draftTrack?.packaged?'Package収録音源':draftTrack?.embedded?'SB3収録音源':(draftTrack?.approved?.credit??(draftTrack?.remote?'Scratchの原曲':''));
+  let savedTrackId=saved?draftTrack?.id:null;
+  const close=()=>{
+   closed=true;chartEditor.hide();setEditMode(false);
+   if(destination&&saved){
+    activePack=destination.id;songs=destination.songs;
+    const glyphOptions=destination.localGlyphs?{kind:'sb3',archive:()=>readPackArchive(destination.id)}:destination.preparedGlyphs?
+     {kind:'stored',read:()=>readPackGlyphs(destination.id)}:{kind:'none'};
+    setImportedGlyphs(destination.glyphs,glyphOptions);
+   }
+   const nextSong=destination&&saved?destination.songs[0]:song;
+   const nextEntry=destination&&saved?nextSong.charts[0]:entry;
+   if(allOpen&&allGroup)restoreAllSelection(null);
+   else if(allOpen&&origin==='songs')showAll(null);
+   else if(origin==='songs')showSongs(nextSong,nextEntry,null);
+   else showDifficulties(nextSong,nextEntry,false,null);
+  };
+  const resolveEditorAudio=async recording=>{
+   const current=destination??basePack,currentId=current.id,local=sessionPacks.get(currentId);
+   const assignedId=savedTrackId??draftTrack?.id;
+   let audioFile=recording??(assignedId?(await audioRecord(assignedId))?.file:null),raw=null;
+   if(current.localGlyphs||(!audioFile&&draftTrack?.embedded))raw=local?.archive??await readPackArchive(currentId);
+   if(!audioFile&&draftTrack?.packaged)audioFile=await (await import('./package-formats.mjs')).readPackagedAudio(await ownedArchive(),draftTrack.packaged);
+   if(!audioFile&&draftTrack?.embedded)audioFile=raw?await readScratchAudio(raw,draftTrack.embedded):null;
+   if(!destination&&packageMap?.entry&&packageMap.glyphs.length)
+    raw=await (await import('./package-formats.mjs')).readPackageMapArchive(await ownedArchive(),packageMap.entry);
+   if(!audioFile&&draftTrack?.remote&&!draftTrack.embedded)audioFile=baseId==='original'?preparedCatalogue.audio.get(draftTrack.remote):
+    local?.recordings.get(draftTrack.remote)??await readPackRecording(currentId,draftTrack.remote);
+   return audioFile;
+  };
+  const callbacks={close,validateRecording:validateEditorRecording,
+   recordingName:prior?.name??defaultRecordingName(),
+   async preview({beat,fromRecordingStart,chart:previewChart,recording},handlers){
+    const audioFile=await resolveEditorAudio(recording);
+    if(!audioFile)throw Error('試聴できる音源がありません。音源を追加してください。');
+    await ensureAudio();
+    const buffer=await audio.decodeAudioData(await audioFile.arrayBuffer());
+    if(!(buffer.duration>0))throw Error('音源が空です。');
+    const node=audio.createBufferSource();node.buffer=buffer;node.connect(musicOutput());
+    let stopped=false;
+    const offsetMs=fromRecordingStart?0:(Number(previewChart.offset)||0)+tempoBeatSpanMs(previewChart.bpm,previewChart.tempo,0,Math.max(0,Number(beat)||0));
+    let when=audio.currentTime+.05,offsetSec=offsetMs/1000;
+    if(offsetSec<0){when+=-offsetSec;offsetSec=0;}
+    if(offsetSec>=buffer.duration)throw Error('この位置には音源がありません。');
+    node.onended=()=>{if(stopped)return;stopped=true;try{node.disconnect();}catch{}handlers?.onEnd?.();};
+    node.start(when,offsetSec);
+    return {stop(){if(stopped)return;stopped=true;try{node.onended=null;node.stop();}catch{}try{node.disconnect();}catch{}}};
+   },
+   newDraft(kind,current){
+    let nextSource;
+    if(kind==='song'){
+     nextSource=blankEditorChart({title:'新しい曲',difficulty:'NORMAL',level:'1',bpm:120,offset:0});
+     draftSongTitle=nextSource.title;draftTrack=null;prior=null;blankDraft=true;
+    }else if(kind==='level'){
+     nextSource=blankEditorChart({title:current.title,difficulty:'NEW LEVEL',level:'1',bpm:current.bpm,offset:current.offset,
+      songRow:Number.isSafeInteger(current.songRow)?current.songRow:0});
+     draftSongTitle=current.title;blankDraft=false;
+    }else if(kind==='copy'){
+     nextSource={...structuredClone(current),difficulty:`${current.difficulty} コピー`};
+     delete nextSource.sortDifficulty;
+     draftSongTitle=current.title;blankDraft=false;
+    }else return;
+    saved=false;destination=null;savedTrackId=null;
+    forkId='local:edit:'+(globalThis.crypto?.randomUUID?.()??String(Date.now()+Math.random()));
+    callbacks.recordingName=prior?.name??defaultRecordingName();
+    chartEditor.open(nextSource,callbacks);
+   },
+   ...(hubPublication&&{async prepareUpload(chart,{recording,signal}={}){
+    const client=await hubPublication(),state=await client.inspect(signal);
+    signal?.throwIfAborted();
+    if(!state.max)throw Error('Ne:Hubの空き容量がありません。');
+    const native=await callbacks.export('rlmap',chart,{recording,returnFile:true});
+    signal?.throwIfAborted();
+    if(closed||phase!=='editor')throw Error('エディターが閉じられました。');
+    if(native.size>state.max)throw Error('音源を含むMapが10 MBまたは空き容量の上限を超えます。');
+    const file=new File([native],'map.rlmap',{type:'application/octet-stream'});
+    return {user:state.user,title:String(chart.title??'').slice(0,160),fileBytes:file.size,
+     submit:(fields,signal)=>client.submit(file,{...fields,kind:'map',quota:state.quota,expectedAccount:state.user.id,signal})};
+   }}),
+   async export(format,chart,{recording,template,approveTemplateArt,returnFile=false}={}){
+    if(format==='sb3'&&!modRefsKnown&&!chart.modReferences?.length)
+     throw Error('旧版で取り込んだBeatMapのModを確認できません。取り込み直してください。');
+    const {downloadBeatMap,exportNativeChart,exportScratchChart}=await import('./beatmap-export.mjs');
+    const current=destination??basePack,currentId=current.id,local=sessionPacks.get(currentId);
+    const assignedId=savedTrackId??draftTrack?.id;
+    let audioFile=recording??(await resolveEditorAudio(recording)),raw=null;
+    if(current.localGlyphs||(!audioFile&&draftTrack?.embedded))raw=local?.archive??await readPackArchive(currentId);
+    if(!destination&&packageMap?.entry&&packageMap.glyphs.length)
+     raw=await (await import('./package-formats.mjs')).readPackageMapArchive(await ownedArchive(),packageMap.entry);
+    if(!audioFile&&(draftTrack?.packaged||draftTrack?.embedded||draftTrack?.remote))throw Error('現在の音源が見つかりません。PackageまたはMapを取り込み直すか、音源を指定してください。');
+    const preservedGlyphs=current.preparedGlyphs?(local?.glyphs??await readPackGlyphs(currentId)):null;
+    const readGlyph=async asset=>preservedGlyphs?.get(asset)??(raw?await readScratchGlyph(raw,asset):null);
+    const glyphs=(!destination?packageMap?.glyphs:null)??current.glyphs??[];
+    const modSources=chart.modSources??[];
+    const portable={...chart};delete portable.nativeSourceIndex;delete portable.modSources;
+    const args={title:chart.title,chart:portable,recording:audioFile,glyphs,readGlyph,mods:chart.modReferences??[],modSources,template,approveTemplateArt};
+    if(returnFile&&!audioFile)throw Error('音源を同梱するMapだけ投稿できます。音源を指定してください。');
+    const result=format==='rlmap'?await exportNativeChart(args):await exportScratchChart(args);
+    if(returnFile)return result;
+    if(!closed&&phase==='editor')downloadBeatMap(result,chart.title,format);
+   },
+   async save(chart,{recording:assignedAudio,asCopy=false}={}){
+   const isNew=!saved||asCopy;
+   const targetId=isNew?'local:edit:'+(globalThis.crypto?.randomUUID?.()??String(Date.now()+Math.random())):forkId;
+   const nextCopyTitle=base=>{
+    const root=`${String(base||'Map').trim()||'Map'} - cpy`;
+    const used=new Set([...packs.values()].map(pack=>pack.title));
+    if(!used.has(root))return root;
+    for(let n=2;;n++){const candidate=`${root} ${n}`;if(!used.has(candidate))return candidate;}
+   };
+   const row=Number.isSafeInteger(chart.songRow)?chart.songRow:(draftTrack?.row??0);
+   const packedChart={...chart,songRow:row};
+   const packageGlyphs=packageMap?.glyphs??[];
+   // An embedded recording is read from the owning archive, not the
+   // separately assigned audio store. A saved copy gets its own pack id.
+   let archive=isNew&&(draftTrack?.embedded||(!asCopy&&basePack.localGlyphs))?await ownedArchive():null;
+   if(isNew&&!asCopy&&packageMap?.entry&&packageGlyphs.length)
+    archive=await (await import('./package-formats.mjs')).readPackageMapArchive(await ownedArchive(),packageMap.entry);
+   if(isNew&&!asCopy&&packageGlyphs.length&&!archive)throw Error('編集コピーのフォントを保存できません。');
+   if(isNew&&!assignedAudio&&!prior&&draftTrack?.packaged){
+    const src=await (await import('./package-formats.mjs')).readPackagedAudio(await ownedArchive(),draftTrack.packaged);
+    if(!src)throw Error('Packageの音源を保存できません。');
+    assignedAudio=new File([src],draftTrack.packaged.member??draftTrack.packaged.entry,{type:src.type});
+   }
+   if(isNew&&draftTrack?.embedded&&!archive&&(!asCopy||!assignedAudio&&!prior))throw Error('編集コピーの音源を保存できません。');
+   let recording=null;
+   if(isNew&&draftTrack?.remote&&!draftTrack.embedded){
+    const blob=baseId==='original'?preparedCatalogue.audio.get(draftTrack.remote):
+      sessionPacks.get(baseId)?.recordings.get(draftTrack.remote)??await readPackRecording(baseId,draftTrack.remote);
+    if(!(blob instanceof Blob)||!blob.size)throw Error('準備済みの音源がありません。PackageまたはMapを取り込み直してください。');
+    recording=[draftTrack.remote,blob];
+   }
+   const glyphs=isNew&&!asCopy&&basePack.preparedGlyphs?
+     sessionPacks.get(baseId)?.glyphs??await readPackGlyphs(baseId):null;
+   if(isNew&&!asCopy&&basePack.preparedGlyphs&&!glyphs?.size)throw Error('編集コピーのフォントを保存できません。');
+   const keepExisting=saved&&!asCopy&&destination;
+   const next={id:targetId,title:asCopy?nextCopyTitle(chart.title):saved?destination.title:(blankDraft?chart.title:`${draftSongTitle}（編集コピー）`),edited:true,modRefsKnown,
+     songs:groupSongs([packedChart]),glyphs:keepExisting?destination.glyphs??[]:archive||glyphs?.size?packageMap?.glyphs??basePack.glyphs??[]:[],
+     preparedGlyphs:Boolean(keepExisting?destination.preparedGlyphs:glyphs?.size),
+     localGlyphs:Boolean(keepExisting?destination.localGlyphs:archive&&(basePack.localGlyphs||packageGlyphs.length)),
+     sourceKind:'standalone-map',sourceFormat:'editor-copy'};
+   if(draftTrack?.remote)next.remoteAudio={[row]:draftTrack.remote};
+   if(draftTrack?.embedded)next.embeddedAudio={[row]:draftTrack.embedded};
+   const copyTo=JSON.stringify([targetId,row,chart.title,chart.bpm,chart.offset]);
+   const copySource=asCopy?(savedTrackId??draftTrack?.id):(saved?savedTrackId:draftTrack?.id);
+   await saveEditorPack(next,{archive,recording,glyphs,assignedAudio,replace:!isNew,
+     copyFrom:assignedAudio?null:copySource,copyTo});
+   if(assignedAudio){
+    songAudio.set(copyTo,{name:assignedAudio.name,file:assignedAudio});
+    if(trackDecode?.id===copyTo)discardTrackDecode();
+    menuPreview.invalidate({id:copyTo});
+   }
+   packs.set(targetId,next);forkId=targetId;destination=next;saved=true;savedTrackId=copyTo;
+  }};
+  chartEditor.open(source,callbacks);
+ }catch(error){
+  if(phase==='editor'){
+   chartEditor?.hide();setEditMode(false);
+   if(allOpen&&allGroup)restoreAllSelection(null);
+   else if(allOpen&&origin==='songs')showAll(null);
+   else if(origin==='songs')showSongs(song,entry,null);
+   else showDifficulties(song,entry,false,null);
+  }
+  if(phase===origin)change(error.message||'エディターを開けませんでした。');
+ }finally{
+  if(editorOpening===job){editorOpening=null;if(job.generation===selectionGeneration)pickList.removeAttribute('aria-busy');}
+ }
+}
+async function launchDifficulty(song,entry,chosen,origin='difficulty'){
+ if(editMode)return launchChartEditor(song,entry,origin);
+ // Unlock playback on this activation; the score and recording are already prepared.
+ const audioReady=ensureAudio().then(()=>true,()=>false);
+ const recordKeys=recordKeysOf(song,entry);
+ const launch={song,entry,origin,audioReady,recordKey:recordKeys.key,recordFallback:recordKeys.fallback,exit:beginPickerEntry?.exit?.(chosen,origin)??null};
+ menuPreview.exit();
+ pendingPickerLaunch=launch;pickList.setAttribute?.('aria-busy','true');
+ const stillChosen=()=>pendingPickerLaunch===launch&&(phase===origin||phase==='starting');
+ const hidePickerForLoading=()=>{
+   el('song-picker').hidden=true;document.body.removeAttribute?.('data-picker-exit');
+   setPhase('starting');
+ };
+ if(launch.exit){
+   document.body.setAttribute?.('data-picker-exit','');
+   launch.exit.then(finished=>{if(finished&&stillChosen())hidePickerForLoading();});
+ }
+ try{
+   let data=entry;
+   if(Number.isSafeInteger(entry.originalId)){
+     data=preparedCatalogue.charts.get(entry.originalId);
+     if(!data)throw Error('内蔵Mapがありません。再読み込みしてください。');
+   }
+   if(!stillChosen())return;
+   usePackageMapGlyphs(song);
+   selectedSong=song;selectedTrack=trackFor(song);
+   routeChart(data);
+   if(!launch.exit)hidePickerForLoading();
+   await startPlay(launch);
+ }catch{
+   if(!stillChosen())return;
+   clearPickerLoading();
+   if(phase==='starting')restorePickerLaunch(launch);
+   change('Mapを読み込めませんでした。もう一度選んでください。');
+ }
+}
+packs.set('original',{id:'original',title:'Re:LASER',songs:groupSongs(originalIndex)});
+start.addEventListener('click',async()=>{
+ if(phase!=='title'||start.disabled)return;
+ start.disabled=true;
+ try{
+  if(beginTitleExit&&!await beginTitleExit())return;
+  if(phase!=='title')return;
+  change('');
+  showPacks();
+ }finally{start.disabled=false;}
+});
+const settingsAreas=[...settings.querySelectorAll('.settings-nav button[aria-controls]')]
+ .map(button=>[button.id,button.getAttribute('aria-controls')]);
+const uiStyleControls=[...settings.querySelectorAll('[data-ui-style-choice]')];
+function syncUIStyle(style){
+ document.body.dataset.uiStyle=style;
+ for(const control of uiStyleControls)control.setAttribute('aria-pressed',String(control.dataset.uiStyleChoice===style));
+}
+for(const control of uiStyleControls){
+ const value=control.dataset.uiStyleChoice;
+ control.textContent=UI_STYLES[value];
+ control.addEventListener('click',()=>stylePreferences.setUI(value));
+}
+stylePreferences.onUI(syncUIStyle);
+syncUIStyle(stylePreferences.ui);
+const tapModes=['fixed','equal','note'];
+function renderDisplayOptions(){
+ const countToggle=el('option-initial-count');
+ if(countToggle){
+  countToggle.textContent='開始前4カウント：'+(initialCountEnabled?'オン':'オフ');
+  countToggle.setAttribute?.('aria-pressed',String(initialCountEnabled));
+ }
+ const toggle=el('option-just-percent');
+ if(toggle){
+  toggle.textContent='Just% 表示：'+(justDisplayEnabled?'オン':'オフ');
+  toggle.setAttribute?.('aria-pressed',String(justDisplayEnabled));
+ }
+ const barToggle=el('option-timing-bar');
+ if(barToggle){
+  barToggle.textContent='タイミングバー：'+(timingBarEnabled?'オン':'オフ');
+  barToggle.setAttribute?.('aria-pressed',String(timingBarEnabled));
+ }
+}
+el('option-initial-count')?.addEventListener('click',()=>{
+ initialCountEnabled=!initialCountEnabled;
+ try{globalThis.localStorage?.setItem(countSetting,initialCountEnabled?'1':'0');}catch{}
+ renderDisplayOptions();
+});
+el('option-just-percent')?.addEventListener('click',()=>{
+ justDisplayEnabled=!justDisplayEnabled;
+ try{writeJustDisplayPreference(globalThis.localStorage,justDisplayEnabled);}catch{}
+ renderDisplayOptions();
+ refreshRecordLabels();
+});
+el('option-timing-bar')?.addEventListener('click',()=>{
+ timingBarEnabled=!timingBarEnabled;
+ try{writeTimingBarPreference(globalThis.localStorage,timingBarEnabled);}catch{}
+ renderDisplayOptions();
+});
+renderDisplayOptions();
+function renderTouchOptions(){
+ const toggle=el('option-touch-enabled');
+ toggle.textContent='タップ操作：'+(tapEnabled?'オン':'オフ');
+ toggle.setAttribute('aria-pressed',String(tapEnabled));
+ for(const mode of tapModes)el('option-touch-'+mode).setAttribute('aria-pressed',String(tapLayout===mode));
+}
+el('option-touch-enabled').addEventListener('click',()=>{
+ tapEnabled=!tapEnabled;
+ try{globalThis.localStorage?.setItem('rustlaser-touch-enabled',tapEnabled?'1':'0');}catch{}
+ renderTouchOptions();
+});
+for(const mode of tapModes)el('option-touch-'+mode).addEventListener('click',()=>{
+ tapLayout=normalizeTouchLayout(mode);
+ try{globalThis.localStorage?.setItem('rustlaser-touch-layout',tapLayout);}catch{}
+ renderTouchOptions();
+});
+function setSettingsArea(tab){
+  if(tab!=='settings-system'&&replayJob?.origin==='settings')cancelReplay();
+  cancelRebind();
+  for(const [control,panel] of settingsAreas){
+    el(control).setAttribute('aria-pressed',String(control===tab));
+    const view=el(panel);view.hidden=control!==tab;
+    if(!view.hidden)view.scrollTop=0;
+  }
+  change('');
+  if(tab==='settings-touch')renderTouchOptions();
+  if(tab==='settings-display')renderDisplayOptions();
+  if(tab==='settings-system')syncReplayRetention();
+  else clearReplayHistory();
+  if(tab==='settings-files')void renderAudioChoice();
+  if(tab==='settings-account'){
+    const outcome=accountOutcome;accountOutcome=null;
+    accountSettings.open({outcome});
+  }else accountSettings.close();
+}
+function openSettings(trigger,tab='settings-screen'){
+  if(phase==='settings')return;
+  ++selectionGeneration;
+  clearPickerLoading();
+  if(phase==='title')++importRequest;
+  const choice=phase==='difficulty'&&allOpen&&allGroup&&rowStillPresent(allChoice)?allChoice:null;
+  if(choice)allKey=choice.key;
+  settingsOrigin={phase,trigger,track:phase==='difficulty'?(choice?trackFor(choice.song,choice.packId,choice.songIndex):trackFor(browsing)):null,
+   trackSource:choice?allChoiceSource(choice,allGroup).source:null};
+  settings.hidden=false;
+  setPhase('settings');
+  setSettingsArea(tab);
+  el('settings-title').focus({preventScroll:true});
+}
+function closeSettings(restore=true){
+  if(phase!=='settings')return;
+  const from=settingsOrigin;
+  cancelReplay();clearReplayHistory();
+  cancelRebind();
+  if(restore)++importRequest;
+  settingsOrigin=null;accountSettings.close();settings.hidden=true;
+  setPhase(from?.phase??'title');
+  change('');
+  if(restore&&phase==='difficulty'&&allOpen&&allGroup){
+   const current=allGroupFor(currentAllGroups(),allKey);
+   if(!current||current.key!==allGroup.key||current.choices.length!==allGroup.choices.length){
+    if(current)showAllGroup(current,null,from?.trigger);
+    else showAll(null,from?.trigger);
+    return;
+   }
+  }
+  refreshRecordLabels();
+  if(restore){from?.trigger.focus({preventScroll:true});refreshAllRecordingGroups();}
+}
+function renderRebind(){
+  for(let i=0;i<keys.length;i++){
+    const control=el('rebind-'+(i+1));
+    labels[i]=shortKey(keys[i]);
+    control.textContent=labels[i];
+    control.setAttribute?.('aria-label',`レーン${i+1}のキー: ${labels[i]}`);
+    control.setAttribute?.('aria-pressed',String(i===pendingRebind));
+    if (pads[i])pads[i].textContent=labels[i];
+  }
+}
+function cancelRebind(){
+ if(pendingRebind<0)return;
+ pendingRebind=-1;renderRebind();change('');
+}
+function captureRebind(e){
+  if(e.repeat||e.altKey||e.metaKey||e.ctrlKey||e.code==='Escape'||e.code==='Tab')return;
+  if(!allowedKey(e.code))return;
+  e.preventDefault();
+  if(keys.some((code,index)=>index!==pendingRebind&&code===e.code)){
+    change('そのキーは別のレーンで使われています。');return;
+  }
+  keys[pendingRebind]=e.code;
+  try{globalThis.localStorage?.setItem('rustlaser-lane-keys',JSON.stringify(keys));}catch{}
+  cancelRebind();
+}
+for(let i=0;i<keys.length;i++){
+ el('rebind-'+(i+1)).addEventListener('click',()=>{
+  if(i===pendingRebind){cancelRebind();return;}
+  pendingRebind=i;renderRebind();change('割り当てるキーを押してください。');
+ });
+}
+renderRebind();
+for(const [id] of settingsAreas)el(id).addEventListener('click',()=>setSettingsArea(id));
+const settingsPicker=el('picker-settings');
+settingsPicker.addEventListener('click',()=>openSettings(settingsPicker));
+el('settings-close').addEventListener('click',()=>closeSettings());
+const offsetInput=el('offset'), settingsOffset=el('option-offset'), settingsSpeed=el('option-speed');
+function setOffset(input,persist=true){
+ const value=Math.max(-500,Math.min(500,Number(input)||0));
+ const display=value>0?'+'+value:String(value);
+ offsetInput.value=settingsOffset.value=String(value);
+ el('offset-readout').textContent=el('option-offset-readout').textContent=display;
+ if(persist)try{globalThis.localStorage?.setItem('rustlaser-offset',String(value));}catch{}
+}
+function setSpeed(value,persist=true){
+ scrollSpeed=normalizeScrollSpeed(value);
+ settingsSpeed.value=String(scrollSpeed);el('option-speed-readout').textContent='×'+scrollSpeed.toFixed(1);
+ if(persist)try{globalThis.localStorage?.setItem('rustlaser-scroll-speed',String(scrollSpeed));}catch{}
+}
+try{setOffset(globalThis.localStorage?.getItem('rustlaser-offset'),false);}catch{setOffset(0,false);}
+try{setSpeed(globalThis.localStorage?.getItem('rustlaser-scroll-speed'),false);}catch{setSpeed(4,false);}
+el('offset-minus').addEventListener('click',()=>setOffset(Number(offsetInput.value)-5));
+el('offset-plus').addEventListener('click',()=>setOffset(Number(offsetInput.value)+5));
+settingsOffset.addEventListener('input',()=>setOffset(settingsOffset.value));
+settingsSpeed.addEventListener('input',()=>setSpeed(settingsSpeed.value));
+async function forgetBeatmaps(ids){
+ const affected=new Set(ids??[...packs.keys()].filter(isImportedPackId));
+ const removed=await deleteBeatmapPacks(ids);
+ for(const id of removed)affected.add(id);
+ if(!affected.size)return;
+ ++importRequest;
+ for(const id of affected){packs.delete(id);sessionPacks.delete(id);allFilter.delete(id);}
+ for(const key of songAudio.keys())if(affected.has(trackPackId(key)))songAudio.delete(key);
+ if(affected.has(trackPackId(trackDecode?.id)))discardTrackDecode();
+ if(affected.has(activePack)){
+  activePack=null;songs=[];browsing=null;selectedSong=null;selectedTrack=null;
+  setImportedGlyphs();
+ }
+ menuPreview.stop();
+ // The import workstream's session-only data has identical pack ownership;
+ // its integration hook can also forget this set of successfully removed IDs.
+ return [...affected];
+}
+const importRoot=el('nyaddon');
+if(importRoot?.querySelector?.('canvas')?.getContext&&globalThis.MutationObserver){
+ const {mountBeatmapImport}=await import('./nyaddon-stage.mjs');
+ beatmapImport=mountBeatmapImport(importRoot,{
+  getWasm:()=>wasm,
+  listBeatmaps:()=>[...packs.values()].filter(pack=>isImportedPackId(pack.id)),
+  deleteBeatmaps:forgetBeatmaps,
+  show(){++selectionGeneration;change('');setPhase('nyaddon');},
+  hide(imported=false){
+   setPhase('packs');
+   if(!imported)showPacks(null,{focusAdd:true});
+  },
+  chooseFile(){el('project').click();},
+  fetchStore:options=>relayMapPage(getJson,options),
+  async importProject(id,label,job,entry){
+   if(entry?.source==='ne'){
+    const {fetchHubMapRelease}=await import('./hub-map-release.mjs');
+    const {file,parsed,packId}=await fetchHubMapRelease(entry,{getJson,signal:job.signal,progress:n=>job.progress(n,3)});
+    if(job.current())await load(parsed,entry.parentTitle||parsed.title,packId,file,job,{wantedMap:entry,ephemeral:entry.format==='ndnt'});
+    return;
+   }
+   const parsed=await studioProject(getJson,id,job.signal,entry?.revision);
+   if(job.current())await load(parsed,entry?.parentTitle||label||('Scratch #'+id),'studio:'+id,undefined,job,{remoteProject:id,wantedMap:entry?.mapKey?entry:null});
+  },
+ });
+}
+async function getProfileSources(){
+ const catalogueEdition=originalCatalogue.revision;
+ const scoreKeys=new Set(groupSongs(originalIndex).flatMap(song=>song.charts
+   .map(entry=>playRecordKey('original',song,entry,catalogueEdition))));
+ const digests=await Promise.all([...preparedCatalogue.charts].map(async ([id,chart])=>[id,await replayChartDigest(chart)]));
+ return {catalogueEdition,scoreKeys,originalReplayDigests:new Map(digests)};
+}
+async function loadEngine(){
+ const r=await fetch(new URL('./rustlaser.wasm',import.meta.url));if(!r.ok)throw Error('WASMを取得できません。');
+ return (await WebAssembly.instantiate(await r.arrayBuffer())).instance.exports;
+}
+try{
+ const complete=(name,task)=>task.then(value=>{
+  if(value===false)throw Error(name+' could not be loaded');
+  onBootStep?.(name);
+  return value;
+ });
+ const [engine,catalogue]=await Promise.all([
+  complete('engine',loadEngine()),
+  prepareCatalogue(builtInPlan,{readCharts:readOriginalCatalogue,step:onBootStep,privateRecording:previewLocal,publicScratch:publicPlaytest}),
+  complete('artwork',loadOriginalArt()),
+  complete('sound effects',preloadSfxBank()),
+  complete('glyph atlas',loadGlyphAssets()),
+  complete('fonts',document.fonts?Promise.all([
+   document.fonts.load('16px MenuPixel'),
+   document.fonts.load('16px MenuJapanese','曲を選ぶ'),
+  ]):Promise.resolve()),
+ ]);
+ wasm=engine;preparedCatalogue=catalogue;
+ beginTitleExit=initTitleStage?.(wasm);
+ routeChart(practice);
+ new ResizeObserver(resize).observe(canvas);resize();
+ setPhase('title');start.disabled=false;
+ if(accountOutcome)openSettings(start,'settings-account');
+ const intent=ndntLaunchIntent(globalThis.location);
+ if(intent===false)change('NODENOTEの公開版リンクが無効です。');
+ else if(intent&&phase==='title')void (async()=>{
+  const controller=new AbortController(),viewer=()=>{
+   if(phase!=='title')controller.abort(new DOMException('別の画面に移動しました。','AbortError'));
+  };
+  const observer=new MutationObserver(viewer);
+  observer.observe(document.body,{attributeFilter:['data-phase']});
+  change('公開版のNODENOTEを読み込んでいます…');
+  try{
+   const {fetchNodenoteRelease}=await import('./ndnt-game.mjs');
+   const result=await fetchNodenoteRelease(intent,{signal:controller.signal});
+   if(phase==='title')await load(result.parsed,result.parsed.title,result.packId,result.file,{
+    signal:controller.signal,current:()=>phase==='title'&&!controller.signal.aborted,progress:()=>{},
+   },{wantedMap:{source:'ne',format:'ndnt',mapKey:'ndnt:0',position:0,version:intent.version},ephemeral:true});
+  }catch(error){if(phase==='title')change(error?.message||'公開版のNODENOTEを開けません。');}
+  finally{observer.disconnect();}
+ })();
+ readPacks().then(rows=>{
+  let added=false;
+  for(const pack of rows)if(!packs.has(pack.id)){packs.set(pack.id,pack);added=true;}
+  if(added&&phase==='packs')showPacks(activePack);
+  else if(added&&phase==='songs'&&allOpen&&!filterDialog.open&&!pendingPickerLaunch){rememberAll();showAll(null);}
+ }).catch(()=>{});
+}catch(e){
+ if(onBootStep)throw e;
+ change(e.message);
+}
+}

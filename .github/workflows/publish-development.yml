@@ -1,0 +1,58 @@
+name: Publish static Ne development game
+on:
+  push:
+    branches: [main]
+    paths: ['playtest/**', 'tools/playtest/**', '.github/workflows/publish-development.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ne-development-github-pages
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.repository == 'nyantorusabu/NHub' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build and validate the playtest (no application or user credentials)
+        run: |
+          set -eu
+          curl --proto '=https' --location --fail --silent --show-error --retry 3 --max-time 35 'https://assets.scratch.mit.edu/internalapi/asset/67995dbfb69181574ff3219b5dbc8d29.mp3/get/' -o "$RUNNER_TEMP/music.bin"
+          node tools/playtest/build.mjs "$RUNNER_TEMP/music.bin" "$RUNNER_TEMP/site" "$GITHUB_SHA" "$RUNNER_TEMP"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/site
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      pages: write
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/configure-pages@v5
+        id: config
+      - name: Check the dedicated domain before publishing
+        env:
+          PAGES_HOST: ${{ steps.config.outputs.host }}
+        run: test "$PAGES_HOST" = game.nyaitter.jp
+      - uses: actions/deploy-pages@v4
+        id: deployment
+      - name: Verify the public release
+        run: |
+          for attempt in {1..12}; do
+            if curl --proto '=https' --fail --silent --show-error --max-time 10 "https://game.nyaitter.jp/ne-build.json?verify=$GITHUB_SHA" | jq -e --arg sha "$GITHUB_SHA" '.commit==$sha and .maps==19 and .difficulties==29'; then exit 0; fi
+            sleep 5
+          done
+          exit 1
